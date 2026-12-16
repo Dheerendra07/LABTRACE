@@ -59,6 +59,7 @@ CREATE TABLE document_chunks (
   embedding vector(1536),
   embedding_model TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (workspace_id, id),
   FOREIGN KEY (workspace_id, document_version_id) REFERENCES document_versions(workspace_id, id) ON DELETE CASCADE,
   CHECK (page_start IS NULL OR page_start > 0),
   CHECK (page_end IS NULL OR page_end >= page_start),
@@ -84,11 +85,12 @@ CREATE TABLE research_relations (
   source_entity_id UUID NOT NULL,
   relation_type TEXT NOT NULL,
   target_entity_id UUID NOT NULL,
-  evidence_chunk_id UUID REFERENCES document_chunks(id) ON DELETE SET NULL,
+  evidence_chunk_id UUID,
   confidence NUMERIC(4,3) CHECK (confidence BETWEEN 0 AND 1),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   FOREIGN KEY (workspace_id, source_entity_id) REFERENCES research_entities(workspace_id, id) ON DELETE CASCADE,
   FOREIGN KEY (workspace_id, target_entity_id) REFERENCES research_entities(workspace_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (workspace_id, evidence_chunk_id) REFERENCES document_chunks(workspace_id, id) ON DELETE RESTRICT,
   CHECK (source_entity_id <> target_entity_id)
 );
 
@@ -113,7 +115,7 @@ CREATE TABLE finding_evidence (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (finding_id, chunk_id, evidence_role),
   FOREIGN KEY (workspace_id, finding_id) REFERENCES findings(workspace_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (chunk_id) REFERENCES document_chunks(id) ON DELETE CASCADE
+  FOREIGN KEY (workspace_id, chunk_id) REFERENCES document_chunks(workspace_id, id) ON DELETE CASCADE
 );
 
 CREATE TABLE experiments (
