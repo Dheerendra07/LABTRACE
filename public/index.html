@@ -165,9 +165,37 @@
       <div id="bootstrapFields" class="auth-field-group hidden">
         <label class="field-label" for="bootstrapTokenInput">ONE-TIME FIRST-OWNER TOKEN</label>
         <input id="bootstrapTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="LABTRACE_ADMIN_TOKEN">
-        <label class="field-label" for="displayNameInput">DISPLAY NAME</label>
-        <input id="displayNameInput" type="text" maxlength="100" autocomplete="name" placeholder="Research workspace owner">
       </div>
+      <div id="displayNameFields" class="auth-field-group hidden">
+        <label class="field-label" for="displayNameInput">DISPLAY NAME</label>
+        <input id="displayNameInput" type="text" maxlength="100" autocomplete="name" placeholder="Your name">
+      </div>
+      <p id="inviteRoleNotice" class="invite-role-note hidden"></p>
+      <section id="memberAdminPanel" class="member-admin-panel hidden">
+        <div class="section-kicker">WORKSPACE COLLABORATORS</div>
+        <label class="field-label" for="inviteEmailInput">INVITE EMAIL</label>
+        <input id="inviteEmailInput" type="email" maxlength="254" placeholder="collaborator@example.com">
+        <label class="field-label" for="inviteRoleSelect">WORKSPACE ROLE</label>
+        <select id="inviteRoleSelect">
+          <option value="researcher">Researcher — can add and edit records</option>
+          <option value="viewer">Viewer — read-only access</option>
+          <option value="admin">Admin — manage collaborators</option>
+        </select>
+        <button class="secondary-button" id="createInviteButton" type="button">Create private invite link</button>
+        <div id="inviteLinkPanel" class="invite-link-panel hidden">
+          <small>Share this single-use link privately. It expires in 72 hours; this prototype does not verify the recipient's email address.</small>
+          <input id="inviteLinkInput" readonly>
+          <button class="text-button" id="copyInviteLink" type="button">Copy invitation link</button>
+        </div>
+        <div class="member-list-block">
+          <strong>Members</strong>
+          <div id="workspaceMembersList" class="workspace-members-list"></div>
+        </div>
+        <div class="member-list-block">
+          <strong>Pending invitations</strong>
+          <div id="workspaceInvitationsList" class="workspace-members-list"></div>
+        </div>
+      </section>
       <label class="field-label" id="emailLabel" for="emailInput">EMAIL</label>
       <input id="emailInput" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
       <label class="field-label" id="passwordLabel" for="passwordInput">PASSWORD</label>
