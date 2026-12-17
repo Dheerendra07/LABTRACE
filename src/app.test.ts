@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { app } from "./app";
 import { env } from "./config/env";
 import { databaseConfigured, pool } from "./db/pool";
-import { env } from "./config/env";
 
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const server = app.listen(0);
