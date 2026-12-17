@@ -158,4 +158,19 @@ describe("LABTRACE API", () => {
       }
     }
   );
+
+  it("serves the first-owner bootstrap and account sign-in controls", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/console/`);
+      const markup = await response.text();
+      expect(response.status).toBe(200);
+      expect(markup).toContain("Create the first owner");
+      expect(markup).toContain('id="bootstrapTokenInput"');
+      expect(markup).toContain('id="emailInput"');
+      expect(markup).toContain('id="passwordInput"');
+      expect(markup).toContain('id="logoutButton"');
+      expect(markup).not.toContain('id="tokenInput"');
+    });
+  });
+
 });
