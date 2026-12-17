@@ -432,6 +432,13 @@ interface FindingEvidenceRow {
   source_kind: string;
 }
 
+interface ResearchEntityEvidenceRow {
+  id: string;
+  entity_type: string;
+  canonical_name: string;
+  attributes: Record<string, unknown>;
+}
+
 function buildExperimentEvidenceText(row: ExperimentEvidenceRow): string {
   return [
     "Research experiment record",
@@ -442,6 +449,15 @@ function buildExperimentEvidenceText(row: ExperimentEvidenceRow): string {
     `Metrics: ${JSON.stringify(row.metrics ?? {})}`,
     `Environment: ${JSON.stringify(row.environment ?? {})}`,
     `Synthetic: ${row.is_synthetic ? "yes" : "no"}`
+  ].join("\n");
+}
+
+function buildResearchEntityEvidenceText(row: ResearchEntityEvidenceRow): string {
+  return [
+    "Research graph entity",
+    `Type: ${row.entity_type}`,
+    `Name: ${row.canonical_name}`,
+    `Attributes: ${JSON.stringify(row.attributes ?? {})}`
   ].join("\n");
 }
 
@@ -471,7 +487,7 @@ export async function retrieveDatabaseEvidence(
   const workspaceId = workspace.rows[0]?.id;
   if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
 
-  const [documents, experiments, findings] = await Promise.all([
+  const [documents, experiments, findings, entities] = await Promise.all([
     db.query<{
       id: string;
       content: string;
@@ -529,6 +545,19 @@ export async function retrieveDatabaseEvidence(
        ORDER BY score DESC, f.created_at DESC
        LIMIT $3`,
       [query, workspaceId, topK]
+    ),
+    db.query<ResearchEntityEvidenceRow & { score: number }>(
+      `SELECT re.id, re.entity_type, re.canonical_name, re.attributes,
+              ts_rank_cd(
+                re.search_vector,
+                websearch_to_tsquery('english', $1)
+              ) AS score
+       FROM research_entities re
+       WHERE re.workspace_id = $2
+         AND re.search_vector @@ websearch_to_tsquery('english', $1)
+       ORDER BY score DESC, re.created_at DESC
+       LIMIT $3`,
+      [query, workspaceId, topK]
     )
   ]);
 
@@ -579,6 +608,19 @@ export async function retrieveDatabaseEvidence(
     });
   }
 
+  for (const row of entities.rows) {
+    results.push({
+      id: row.id,
+      text: buildResearchEntityEvidenceText(row),
+      score: Number(row.score),
+      metadata: {
+        source_type: "research_entity",
+        title: row.canonical_name,
+        entity_type: row.entity_type
+      }
+    });
+  }
+
   return results;
 }
 
@@ -593,7 +635,8 @@ export async function verifyRetrievedEvidence<T extends {
   if (!databaseConfigured) {
     if (documents.some((item) => item.metadata?.source_type === "uploaded_pdf" ||
       item.metadata?.source_type === "experiment_record" ||
-      item.metadata?.source_type === "research_finding")) {
+      item.metadata?.source_type === "research_finding" ||
+      item.metadata?.source_type === "research_entity")) {
       throw new Error("DATABASE_URL is required to verify research memory provenance.");
     }
     return synthetic;
@@ -611,7 +654,7 @@ export async function verifyRetrievedEvidence<T extends {
   const workspaceId = workspace.rows[0]?.id;
   if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
 
-  const [chunks, experiments, findings] = await Promise.all([
+  const [chunks, experiments, findings, entities] = await Promise.all([
     db.query<{
       chunk_id: string;
       document_id: string;
@@ -646,12 +689,19 @@ export async function verifyRetrievedEvidence<T extends {
        FROM findings
        WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
       [workspaceId, candidateIds]
+    ),
+    db.query<ResearchEntityEvidenceRow>(
+      `SELECT id, entity_type, canonical_name, attributes
+       FROM research_entities
+       WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+      [workspaceId, candidateIds]
     )
   ]);
 
   const canonicalChunks = new Map(chunks.rows.map((row) => [row.chunk_id, row]));
   const canonicalExperiments = new Map(experiments.rows.map((row) => [row.id, row]));
   const canonicalFindings = new Map(findings.rows.map((row) => [row.id, row]));
+  const canonicalEntities = new Map(entities.rows.map((row) => [row.id, row]));
 
   return documents.flatMap((item) => {
     const source = canonicalChunks.get(item.id);
@@ -703,6 +753,21 @@ export async function verifyRetrievedEvidence<T extends {
           finding_status: finding.status,
           source_kind: finding.source_kind,
           source_type: "research_finding",
+          provenance_status: "database_verified"
+        }
+      }];
+    }
+
+    const entity = canonicalEntities.get(item.id);
+    if (entity) {
+      if (item.text !== buildResearchEntityEvidenceText(entity)) return [];
+      return [{
+        ...item,
+        metadata: {
+          ...(item.metadata ?? {}),
+          title: entity.canonical_name,
+          entity_type: entity.entity_type,
+          source_type: "research_entity",
           provenance_status: "database_verified"
         }
       }];
