@@ -156,7 +156,9 @@
         $("authIntro").textContent = "Signed in as " + currentUser.email + ". Your role is " + currentUser.role + ".";
         $("bootstrapFields").classList.add("hidden");
         $("emailInput").classList.add("hidden");
+        $("emailLabel").classList.add("hidden");
         $("passwordInput").classList.add("hidden");
+        $("passwordLabel").classList.add("hidden");
         $("logoutButton").classList.remove("hidden");
         $("authSubmit").classList.add("hidden");
       } else {
@@ -166,7 +168,9 @@
           : "Sign in with your workspace account. Your session is stored in an HttpOnly cookie.";
         $("bootstrapFields").classList.toggle("hidden", !authStatus.bootstrapRequired);
         $("emailInput").classList.remove("hidden");
+        $("emailLabel").classList.remove("hidden");
         $("passwordInput").classList.remove("hidden");
+        $("passwordLabel").classList.remove("hidden");
         $("logoutButton").classList.add("hidden");
         $("authSubmit").classList.remove("hidden");
         $("authSubmit").textContent = authStatus.bootstrapRequired ? "Create owner account" : "Sign in";
