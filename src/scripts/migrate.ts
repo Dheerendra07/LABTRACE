@@ -36,6 +36,10 @@ async function main(): Promise<void> {
         throw error;
       }
     }
+    const workspaceName = process.env.LABTRACE_WORKSPACE_NAME?.trim();
+    if (workspaceName) {
+      await client.query("UPDATE workspaces SET name = $1, updated_at = now() WHERE is_default = TRUE", [workspaceName]);
+    }
     console.log("Database migrations complete.");
   } finally {
     client.release();
