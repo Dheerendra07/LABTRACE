@@ -8,6 +8,8 @@ export interface CitationReference {
   version?: string;
   documentId?: string;
   originalFileName?: string;
+  sourceType?: string;
+  snippet?: string;
   sourceKey?: string;
   downloadPath?: string;
   score: number;
@@ -22,6 +24,8 @@ export function buildCitationReferences(documents: RetrievedDocument[]): Citatio
     version: document.metadata?.source_version,
     documentId: document.metadata?.source_document_id,
     originalFileName: document.metadata?.original_file_name,
+    sourceType: document.metadata?.source_type,
+    snippet: document.text.slice(0, 280),
     sourceKey: document.metadata?.source_key,
     downloadPath: document.metadata?.source_key
       ? `/api/v1/research/source/${document.metadata.source_key}`
