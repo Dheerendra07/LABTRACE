@@ -401,7 +401,6 @@ researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
   const parsed = querySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
 
-  let streamController: AbortController | undefined;
   let clientDisconnected = false;
 
   try {
@@ -432,7 +431,6 @@ researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
     const references = buildCitationReferences(verifiedDocuments);
     const generationStarted = performance.now();
     const generation = await streamResearchAnswer(parsed.data.question, verifiedDocuments);
-    streamController = generation.stream.controller;
 
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -482,7 +480,7 @@ researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
     const generationMs = performance.now() - generationStarted;
 
     sendEvent("complete", {
-      status: "completed",
+      status: finalResponse.status === "incomplete" ? "incomplete" : "completed",
       answer: finalText,
       citations,
       citationValidation: {
@@ -508,9 +506,7 @@ researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
       handleError(res, error);
       return;
     }
-    const message = error instanceof Error ? error.message : "Streaming generation failed.";
     res.write(`event: error\ndata: ${JSON.stringify({ message: "Moss streaming failed. Check provider status and server logs." })}\n\n`);
     res.end();
-    void message;
   }
 });
