@@ -6,6 +6,7 @@ import {
   createResearchEntity,
   createResearchRelation,
   deletePdfSource,
+  getPdfVersionBySourceKey,
   getResearchGraph,
   listExperiments,
   listFindings,
@@ -103,6 +104,7 @@ dbDescribe("PostgreSQL research repository", () => {
     createdSources.push(persistedSecond);
     expect(persistedSecond.documentId).toBe(persisted.documentId);
     expect(persistedSecond.versionNumber).toBe(2);
+    expect(await getPdfVersionBySourceKey(secondSourceKey)).toBe(true);
 
     const versionRows = await listPdfSources();
     expect(versionRows.some((source) =>
@@ -143,6 +145,8 @@ dbDescribe("PostgreSQL research repository", () => {
       title: "LABTRACE DB integration test",
       page: "1",
       source_key: sourceKey,
+      source_version: "1",
+      source_document_id: persisted.documentId,
       provenance_status: "database_verified"
     });
     expect(verified.some((item) => item.id === "unregistered-document")).toBe(false);
