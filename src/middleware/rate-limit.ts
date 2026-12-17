@@ -29,14 +29,14 @@ export const apiRateLimiter = createRateLimiter(
   "Too many API requests. Please retry after the rate-limit window."
 );
 
-export const inferenceRateLimiter = jsonRateLimit(
+export const inferenceRateLimiter = createRateLimiter(
   8,
   60 * 1000,
   "INFERENCE_RATE_LIMITED",
   "Too many research queries. Please wait before requesting another inference."
 );
 
-export const uploadRateLimiter = jsonRateLimit(
+export const uploadRateLimiter = createRateLimiter(
   6,
   60 * 60 * 1000,
   "UPLOAD_RATE_LIMITED",
