@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: labtrace-preview
+    runtime: docker
+    plan: free
+    region: singapore
+    repo: https://github.com/Dheerendra07/LABTRACE.git
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: UPLOAD_DIR
+        value: /app/storage/uploads
+      - key: DATABASE_URL
+        fromDatabase:
+          name: labtrace-db
+          property: connectionString
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      - key: DATABASE_POOL_IDLE_TIMEOUT_MS
+        value: "30000"
+      - key: DATABASE_POOL_CONNECTION_TIMEOUT_MS
+        value: "5000"
+      - key: DATABASE_POOL_STATEMENT_TIMEOUT_MS
+        value: "15000"
+      - key: LABTRACE_ADMIN_TOKEN
+        sync: false
+      - key: MOSS_PROJECT_ID
+        sync: false
+      - key: MOSS_PROJECT_KEY
+        sync: false
+
+databases:
+  - name: labtrace-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    databaseName: labtrace_db
+    user: labtrace_db_user
