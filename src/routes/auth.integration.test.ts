@@ -13,6 +13,7 @@ const enabled = Boolean(
 const authDescribe = enabled ? describe : describe.skip;
 const createdUserIds: string[] = [];
 const createdExperimentIds: string[] = [];
+const createdInvitationIds: string[] = [];
 
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const server = app.listen(0);
@@ -52,6 +53,9 @@ authDescribe("account bootstrap and session authentication", () => {
     if (!pool) return;
     for (const id of createdExperimentIds) {
       await pool.query("DELETE FROM experiments WHERE id = $1", [id]);
+    }
+    for (const id of createdInvitationIds) {
+      await pool.query("DELETE FROM workspace_invitations WHERE id = $1", [id]);
     }
     for (const id of createdUserIds) {
       await pool.query("DELETE FROM users WHERE id = $1", [id]);
@@ -125,23 +129,51 @@ authDescribe("account bootstrap and session authentication", () => {
       const ownerExperimentBody = await ownerExperiment.json() as { experiment: { id: string } };
       createdExperimentIds.push(ownerExperimentBody.experiment.id);
 
-      const workspace = await pool!.query<{ id: string }>(
-        "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
-      );
-      const workspaceId = workspace.rows[0]!.id;
-      const viewerPasswordHash = await hashPassword(viewerPassword);
-      const viewer = await pool!.query<{ id: string }>(
-        `INSERT INTO users (email, display_name, password_hash)
-         VALUES (lower($1), 'Read-only Viewer', $2)
-         RETURNING id`,
-        [viewerEmail, viewerPasswordHash]
-      );
-      const viewerId = viewer.rows[0]!.id;
-      createdUserIds.push(viewerId);
-      await pool!.query(
-        "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'viewer')",
-        [workspaceId, viewerId]
-      );
+      const viewerInviteResponse = await fetch(`${baseUrl}/api/v1/auth/invitations`, {
+        method: "POST",
+        headers: jsonHeaders(ownerCookies.cookieHeader, ownerCookies.csrf),
+        body: JSON.stringify({ email: viewerEmail, role: "viewer" })
+      });
+      expect(viewerInviteResponse.status).toBe(201);
+      const viewerInviteBody = await viewerInviteResponse.json() as {
+        invitation: { id: string; token: string; email: string; role: string };
+        delivery: string;
+      };
+      createdInvitationIds.push(viewerInviteBody.invitation.id);
+      expect(viewerInviteBody.invitation).toMatchObject({ email: viewerEmail, role: "viewer" });
+      expect(viewerInviteBody.delivery).toBeUndefined();
+
+      const preview = await fetch(`${baseUrl}/api/v1/auth/invitations/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: viewerInviteBody.invitation.token })
+      });
+      expect(preview.status).toBe(200);
+      expect(await preview.json()).toMatchObject({
+        invitation: { email: viewerEmail, role: "viewer" }
+      });
+
+      const accepted = await fetch(`${baseUrl}/api/v1/auth/invitations/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: viewerInviteBody.invitation.token,
+          displayName: "Read-only Viewer",
+          password: viewerPassword
+        })
+      });
+      expect(accepted.status).toBe(201);
+      const viewerCookies = readCookies(accepted);
+      const acceptedBody = await accepted.json() as { user: { id: string; email: string; role: string } };
+      createdUserIds.push(acceptedBody.user.id);
+      expect(acceptedBody.user).toMatchObject({ email: viewerEmail, role: "viewer" });
+
+      const reusedInvite = await fetch(`${baseUrl}/api/v1/auth/invitations/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: viewerInviteBody.invitation.token })
+      });
+      expect(reusedInvite.status).toBe(404);
 
       const invalidLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
         method: "POST",
@@ -185,6 +217,40 @@ authDescribe("account bootstrap and session authentication", () => {
       expect(await csrfDenied.json()).toMatchObject({
         error: { code: "CSRF_VALIDATION_FAILED" }
       });
+
+      const memberList = await fetch(`${baseUrl}/api/v1/auth/members`, {
+        headers: { Cookie: ownerCookies.cookieHeader }
+      });
+      expect(memberList.status).toBe(200);
+      const memberListBody = await memberList.json() as { members: Array<{ id: string; role: string }> };
+      expect(memberListBody.members.some((member) => member.id === acceptedBody.user.id && member.role === "viewer")).toBe(true);
+
+      const roleUpdated = await fetch(`${baseUrl}/api/v1/auth/members/${acceptedBody.user.id}/role`, {
+        method: "PATCH",
+        headers: jsonHeaders(ownerCookies.cookieHeader, ownerCookies.csrf),
+        body: JSON.stringify({ role: "researcher" })
+      });
+      expect(roleUpdated.status).toBe(200);
+
+      const revokeInviteCreate = await fetch(`${baseUrl}/api/v1/auth/invitations`, {
+        method: "POST",
+        headers: jsonHeaders(ownerCookies.cookieHeader, ownerCookies.csrf),
+        body: JSON.stringify({ email: `revoked-${randomUUID()}@labtrace.test`, role: "viewer" })
+      });
+      expect(revokeInviteCreate.status).toBe(201);
+      const revokeInviteBody = await revokeInviteCreate.json() as { invitation: { id: string; token: string } };
+      createdInvitationIds.push(revokeInviteBody.invitation.id);
+      const revokeResponse = await fetch(`${baseUrl}/api/v1/auth/invitations/${revokeInviteBody.invitation.id}/revoke`, {
+        method: "POST",
+        headers: jsonHeaders(ownerCookies.cookieHeader, ownerCookies.csrf)
+      });
+      expect(revokeResponse.status).toBe(200);
+      const revokedPreview = await fetch(`${baseUrl}/api/v1/auth/invitations/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: revokeInviteBody.invitation.token })
+      });
+      expect(revokedPreview.status).toBe(404);
 
       const viewerLogout = await fetch(`${baseUrl}/api/v1/auth/logout`, {
         method: "POST",
