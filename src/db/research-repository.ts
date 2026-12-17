@@ -38,9 +38,9 @@ export async function persistPdfSource(
 
     await client.query(
       `INSERT INTO document_versions
-       (id, workspace_id, document_id, version_number, sha256, storage_key, mime_type, byte_size)
-       VALUES ($1, $2, $3, 1, $4, $5, 'application/pdf', $6)`,
-      [prepared.versionId, workspaceId, prepared.sourceKey, prepared.sha256, `${prepared.sourceKey}.pdf`, byteSize]
+       (id, workspace_id, document_id, version_number, sha256, storage_key, mime_type, byte_size, source_file_name)
+       VALUES ($1, $2, $3, 1, $4, $5, 'application/pdf', $6, $7)`,
+      [prepared.versionId, workspaceId, prepared.sourceKey, prepared.sha256, `${prepared.sourceKey}.pdf`, byteSize, originalName]
     );
 
     for (let index = 0; index < prepared.documents.length; index += 1) {
@@ -57,7 +57,7 @@ export async function persistPdfSource(
           index,
           Number(item.metadata.page),
           item.text,
-          item.metadata.source_sha256,
+          item.metadata.content_sha256,
           Math.ceil(item.text.length / 4)
         ]
       );
