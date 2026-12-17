@@ -11,12 +11,14 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 - Uncertainty is data: distinguish supported, contradicted, inconclusive and unknown.
 - Negative knowledge matters: failed and inconclusive experiments remain searchable.
 - No fabricated citations: model-generated citation labels are checked against retrieved records.
+- One research memory: questions can retrieve uploaded paper passages, experiment outcomes and saved findings.
 - Provider credentials stay server-side.
 
 ## Stack
 - Node.js + TypeScript + Express
 - Moss JavaScript SDK: `@moss-js/moss` (MossClient retrieval + MossInference)
-- PostgreSQL + pgvector (relational research memory; Moss currently manages the retrieval index and embeddings)
+- PostgreSQL + pgvector (canonical source versions, page chunks, experiments, findings, graph and audit records; PostgreSQL full-text retrieval)
+- Reciprocal Rank Fusion (RRF) combines PostgreSQL results with Moss hybrid search
 - Redis + BullMQ (asynchronous ingestion planned)
 - Object storage for original research sources (planned)
 
@@ -34,7 +36,7 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 Never commit `.env` or put project credentials in frontend code, issue text or logs.
 
 ## Research console
-Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
+Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. Retrieval combines Moss hybrid search with PostgreSQL full-text search over source chunks, experiments and saved findings using Reciprocal Rank Fusion. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
 
 ## Research API
 All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`.
@@ -72,6 +74,8 @@ Original PDF retrieval: `GET /api/v1/research/source/:sourceKey` (same bearer-to
 Uses Moss upsert semantics for the configured index. Each document ID should be stable and source-specific (for example, include document version and chunk ordinal).
 
 ### Query evidence and generate an answer
+RAG first retrieves from Moss hybrid search and PostgreSQL full-text memory (PDF chunks, experiment records and findings), then merges rankings with RRF. Every database result is checked against its canonical stored record before it reaches the model. When Moss inference credentials are unavailable but PostgreSQL evidence exists, the API returns a clearly labelled `retrieval_only` response with source references rather than inventing an AI answer.
+
 - `POST /api/v1/research/query` — non-streaming JSON response.
 - `POST /api/v1/research/query/stream` — Server-Sent Events. Emits `meta`, incremental `delta`, then `complete` with the final citation validation. Client disconnect cancels the Moss stream.
 
