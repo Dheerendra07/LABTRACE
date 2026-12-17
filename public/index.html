@@ -23,6 +23,7 @@
       <button class="nav-item" data-view="sources"><span class="nav-icon">▤</span> Source library</button>
       <button class="nav-item" data-view="experiments"><span class="nav-icon">⌁</span> Experiment memory</button>
       <button class="nav-item" data-view="graph"><span class="nav-icon">⟷</span> Research graph</button>
+      <button class="nav-item" data-view="findings"><span class="nav-icon">✓</span> Evidence findings</button>
       <div class="sidebar-bottom">
         <div class="privacy-note"><span class="privacy-dot"></span><div><strong>Evidence-first mode</strong><small>Source-linked answers only</small></div></div>
         <div class="version">STANDALONE PREVIEW · V0.2</div>
@@ -89,6 +90,14 @@
         <section id="answerPanel" class="answer-panel hidden" aria-live="polite">
           <div class="answer-head"><span class="section-kicker">RESEARCH RESPONSE</span><span class="subtle-tag" id="latencyLabel">—</span></div>
           <div class="answer-text" id="answerText"></div>
+          <div class="finding-save-row">
+            <label class="field-label" for="answerFindingStatus">SAVE ANSWER AS A RESEARCH FINDING</label>
+            <div class="form-row">
+              <select id="answerFindingStatus"><option value="unknown">Unknown</option><option value="inconclusive">Inconclusive</option><option value="supported">Supported (researcher-reviewed)</option><option value="contradicted">Contradicted (researcher-reviewed)</option></select>
+              <button class="secondary-button" id="saveAnswerFinding" disabled>Save with retrieved evidence</button>
+            </div>
+            <small class="micro-copy">Saving records your selected status and links the retrieved passages as context. It does not independently validate the scientific claim.</small>
+          </div>
           <div id="citationWarning" class="warning hidden"></div>
           <div class="evidence-list"><div class="evidence-title">RETRIEVED EVIDENCE <span id="evidenceCount"></span></div><div id="evidenceItems"></div></div>
         </section>
@@ -129,7 +138,21 @@
           <input id="entityName" maxlength="240" placeholder="e.g. Hybrid retrieval for AI papers">
           <button class="primary-button" id="saveEntity">Add research entity <span>↗</span></button>
         </section>
+        <section class="query-panel relation-form">
+          <div class="section-kicker">LINK TWO RESEARCH ENTITIES</div>
+          <label class="field-label" for="relationSource">SOURCE ENTITY</label><select id="relationSource"></select>
+          <label class="field-label" for="relationTarget">TARGET ENTITY</label><select id="relationTarget"></select>
+          <label class="field-label" for="relationType">RELATION TYPE</label><input id="relationType" maxlength="80" placeholder="e.g. TESTS, SUPPORTS, USES_DATASET">
+          <label class="field-label" for="relationEvidence">EVIDENCE CHUNK UUID (OPTIONAL)</label><input id="relationEvidence" placeholder="UUID from a retrieved evidence item">
+          <button class="primary-button" id="saveRelationship">Create relationship <span>↗</span></button>
+        </section>
         <div id="graphSummary" class="record-list"><div class="empty-library"><h3>Graph not loaded</h3><p>Research entities and their evidence-linked relationships will appear here.</p></div></div>
+      </section>
+
+      <section class="content hidden" id="findingsView">
+        <div class="section-heading"><div><span class="section-kicker">EVIDENCE ACCOUNTABILITY</span><h2>Saved research findings</h2></div><button class="secondary-button" id="refreshFindings">Refresh findings</button></div>
+        <p class="micro-copy">Each finding is connected to one or more exact source chunks. Status is a researcher assessment, not an automatic scientific certification.</p>
+        <div id="findingsList" class="record-list"><div class="empty-library"><h3>Findings not loaded</h3><p>Connect the API to view evidence-linked findings.</p></div></div>
       </section>
     </main>
   </div>
