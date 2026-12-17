@@ -41,6 +41,10 @@ jobs:
       - name: Type-check operational scripts
         run: npx tsc --noEmit --target ES2022 --module commonjs --moduleResolution node --strict --esModuleInterop --skipLibCheck --types node scripts/seed-demo-index.ts scripts/seed-demo-workspace.ts scripts/run-retrieval-benchmark.ts scripts/run-moss-smoke-test.ts scripts/run-postgres-rag-benchmark.ts
       - run: npm run db:migrate
+      - name: Seed clearly labelled synthetic research records
+        run: npm run seed:db-demo
+      - name: Benchmark PostgreSQL research retrieval
+        run: npm run benchmark:postgres-rag
       - run: npm test
       - name: Check browser JavaScript syntax
         run: node --check public/app.js
