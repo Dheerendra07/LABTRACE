@@ -141,30 +141,100 @@
     }
   }
 
-  $("settingsButton").addEventListener("click", () => {
-    $("tokenInput").value = "";
-    $("tokenFeedback").textContent = accessToken ? "A token is currently held in this tab's memory." : "";
+  async function openAuthDialog() {
+    $("authFeedback").textContent = "";
+    $("bootstrapTokenInput").value = "";
+    $("displayNameInput").value = "";
+    $("emailInput").value = "";
+    $("passwordInput").value = "";
+    try {
+      authStatus = await api("/api/v1/auth/status");
+      if (authenticated && currentUser) {
+        $("authTitle").textContent = "Workspace account";
+        $("authIntro").textContent = "Signed in as " + currentUser.email + ". Your role is " + currentUser.role + ".";
+        $("bootstrapFields").classList.add("hidden");
+        $("emailInput").classList.add("hidden");
+        $("passwordInput").classList.add("hidden");
+        $("logoutButton").classList.remove("hidden");
+        $("authSubmit").classList.add("hidden");
+      } else {
+        $("authTitle").textContent = authStatus.bootstrapRequired ? "Create the first owner" : "Sign in to LABTRACE";
+        $("authIntro").textContent = authStatus.bootstrapRequired
+          ? "Create the first owner account. The bootstrap token is used once; normal access will use your account session."
+          : "Sign in with your workspace account. Your session is stored in an HttpOnly cookie.";
+        $("bootstrapFields").classList.toggle("hidden", !authStatus.bootstrapRequired);
+        $("emailInput").classList.remove("hidden");
+        $("passwordInput").classList.remove("hidden");
+        $("logoutButton").classList.add("hidden");
+        $("authSubmit").classList.remove("hidden");
+        $("authSubmit").textContent = authStatus.bootstrapRequired ? "Create owner account" : "Sign in";
+      }
+    } catch (error) {
+      $("authFeedback").textContent = error.message;
+    }
     $("settingsDialog").showModal();
+  }
+
+  $("settingsButton").addEventListener("click", () => {
+    void openAuthDialog();
   });
-  $("clearToken").addEventListener("click", () => {
-    accessToken = "";
-    $("tokenInput").value = "";
-    $("tokenFeedback").textContent = "Token cleared from this tab's memory.";
-    $("uploadButton").disabled = true;
-    $("accessValue").textContent = "Token required";
+
+  $("logoutButton").addEventListener("click", async () => {
+    try {
+      await api("/api/v1/auth/logout", { method: "POST" });
+      setAuthenticated(null);
+      $("settingsDialog").close();
+      await refreshStatus();
+      toast("Signed out. Your session has been revoked.");
+    } catch (error) {
+      $("authFeedback").textContent = error.message;
+    }
   });
-  $("saveToken").addEventListener("click", async () => {
-    const token = $("tokenInput").value.trim();
-    if (token.length < 32) {
-      $("tokenFeedback").textContent = "Token must contain at least 32 characters.";
+
+  $("authSubmit").addEventListener("click", async () => {
+    const email = $("emailInput").value.trim();
+    const password = $("passwordInput").value;
+    if (!email || !password) {
+      $("authFeedback").textContent = "Enter your email and password.";
       return;
     }
-    accessToken = token;
-    $("settingsDialog").close();
-    $("uploadButton").disabled = !selectedFile;
-    $("accessValue").textContent = "Token supplied";
-    await refreshStatus();
-    toast("Token is active in this tab only.");
+    const isBootstrap = Boolean(authStatus.bootstrapRequired);
+    const button = $("authSubmit");
+    setBusy(button, true, isBootstrap ? "Creating owner…" : "Signing in…");
+    try {
+      let result;
+      if (isBootstrap) {
+        const bootstrapToken = $("bootstrapTokenInput").value.trim();
+        const displayName = $("displayNameInput").value.trim();
+        if (bootstrapToken.length < 32) throw new Error("Enter the one-time bootstrap token from the server environment.");
+        if (displayName.length < 2) throw new Error("Enter a display name.");
+        result = await api("/api/v1/auth/bootstrap", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + bootstrapToken,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ email, displayName, password })
+        });
+      } else {
+        result = await api("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password })
+        });
+      }
+      setAuthenticated(result.user);
+      $("passwordInput").value = "";
+      $("bootstrapTokenInput").value = "";
+      $("settingsDialog").close();
+      await refreshStatus();
+      toast(isBootstrap ? "Owner account created. Your session is active." : "Signed in successfully.");
+    } catch (error) {
+      $("authFeedback").textContent = error.message;
+    } finally {
+      setBusy(button, false, "");
+      if (!authenticated) button.textContent = isBootstrap ? "Create owner account" : "Sign in";
+    }
   });
   $("browseButton").addEventListener("click", () => $("pdfInput").click());
   $("dropZone").addEventListener("click", (event) => {
