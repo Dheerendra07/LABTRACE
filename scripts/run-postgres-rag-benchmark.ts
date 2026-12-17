@@ -6,7 +6,10 @@ import { retrieveDatabaseEvidence } from "../src/db/research-repository";
 interface BenchmarkCase {
   id: string;
   query: string;
-  expected: Array<{ table: "experiments" | "research_entities"; title: string }>;
+  expected: Array<
+    | { table: "experiments" | "research_entities"; title: string }
+    | { table: "research_relations"; relationType: string; sourceName: string; targetName: string }
+  >;
 }
 
 interface QueryMetric {
@@ -44,6 +47,16 @@ const cases: BenchmarkCase[] = [
     id: "DB-RAG-05",
     query: "evidence recall",
     expected: [{ table: "research_entities", title: "DEMO — Does hybrid retrieval improve evidence recall?" }]
+  },
+  {
+    id: "DB-RAG-06",
+    query: "hybrid retrieval evaluates method",
+    expected: [{
+      table: "research_relations",
+      relationType: "EVALUATES",
+      sourceName: "DEMO — Does hybrid retrieval improve evidence recall?",
+      targetName: "DEMO — Hybrid semantic + lexical retrieval"
+    }]
   }
 ];
 
@@ -60,15 +73,33 @@ function round(value: number): number {
 async function resolveExpectedIds(pool: Pool, workspaceId: string, item: BenchmarkCase): Promise<string[]> {
   const ids: string[] = [];
   for (const expected of item.expected) {
-    const table = expected.table === "experiments" ? "experiments" : "research_entities";
-    const titleColumn = expected.table === "experiments" ? "title" : "canonical_name";
-    const result = await pool.query<{ id: string }>(
-      `SELECT id FROM ${table} WHERE workspace_id = $1 AND ${titleColumn} = $2 LIMIT 1`,
-      [workspaceId, expected.title]
-    );
+    let result;
+    if (expected.table === "research_relations") {
+      result = await pool.query<{ id: string }>(
+        `SELECT rr.id
+         FROM research_relations rr
+         JOIN research_entities source
+           ON source.workspace_id = rr.workspace_id AND source.id = rr.source_entity_id
+         JOIN research_entities target
+           ON target.workspace_id = rr.workspace_id AND target.id = rr.target_entity_id
+         WHERE rr.workspace_id = $1
+           AND rr.relation_type = $2
+           AND source.canonical_name = $3
+           AND target.canonical_name = $4
+         LIMIT 1`,
+        [workspaceId, expected.relationType, expected.sourceName, expected.targetName]
+      );
+    } else {
+      const table = expected.table === "experiments" ? "experiments" : "research_entities";
+      const titleColumn = expected.table === "experiments" ? "title" : "canonical_name";
+      result = await pool.query<{ id: string }>(
+        `SELECT id FROM ${table} WHERE workspace_id = $1 AND ${titleColumn} = $2 LIMIT 1`,
+        [workspaceId, expected.title]
+      );
+    }
     if (!result.rows[0]) {
       throw new Error(
-        `Expected synthetic record is missing: ${expected.table} / ${expected.title}. Run npm run seed:db-demo first.`
+        `Expected synthetic record is missing for ${item.id}. Run npm run seed:db-demo first.`
       );
     }
     ids.push(result.rows[0].id);
