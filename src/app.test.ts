@@ -125,7 +125,7 @@ describe("LABTRACE API", () => {
               "Content-Type": "application/json"
             },
             body: JSON.stringify({
-              question: "What does the parachute pipeline experiment say about provenance?",
+              question: "parachute pipeline experiment provenance",
               topK: 6
             })
           });
