@@ -1,0 +1,24 @@
+name: Moss Live Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    env:
+      MOSS_PROJECT_ID: ${{ secrets.MOSS_PROJECT_ID }}
+      MOSS_PROJECT_KEY: ${{ secrets.MOSS_PROJECT_KEY }}
+      MOSS_SMOKE_INDEX_NAME: labtrace-smoke-test
+      MOSS_MODEL: moss/fastlane-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Verify Moss indexing, retrieval and inference
+        run: npm run moss:smoke-test
