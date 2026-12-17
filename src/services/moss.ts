@@ -2,6 +2,7 @@ import { MossClient, MossInference, type DocumentInfo } from "@moss-js/moss";
 import { env, hasMossCredentials } from "../config/env";
 import { databaseConfigured } from "../db/pool";
 import { retrieveDatabaseEvidence } from "../db/research-repository";
+import { reciprocalRankFuse } from "../research/retrieval";
 
 export interface ResearchDocumentInput {
   id: string;
@@ -114,54 +115,14 @@ export async function retrieveResearchEvidence(
 
   if (mossFailure && databaseDocuments.length === 0) throw mossFailure;
 
-  // Reciprocal Rank Fusion combines Moss hybrid retrieval with canonical
-  // PostgreSQL full-text retrieval without assuming their raw scores match.
-  const fused = new Map<string, {
-    document: RetrievedDocument;
-    rrfScore: number;
-    retrievalSources: Set<string>;
-  }>();
-
-  const lists = [
+  const ranked = reciprocalRankFuse([
     { name: "moss_hybrid", documents: mossDocuments },
     { name: "postgres_full_text", documents: databaseDocuments }
+  ], topK);
+  const sources = [
+    ...(mossDocuments.length ? ["moss_hybrid"] : []),
+    ...(databaseDocuments.length ? ["postgres_full_text"] : [])
   ];
-
-  for (const list of lists) {
-    list.documents.forEach((document, index) => {
-      const contribution = 1 / (60 + index + 1);
-      const existing = fused.get(document.id);
-      if (existing) {
-        existing.rrfScore += contribution;
-        existing.retrievalSources.add(list.name);
-        existing.document = {
-          ...existing.document,
-          metadata: {
-            ...(existing.document.metadata ?? {}),
-            ...(document.metadata ?? {})
-          }
-        };
-      } else {
-        fused.set(document.id, {
-          document,
-          rrfScore: contribution,
-          retrievalSources: new Set([list.name])
-        });
-      }
-    });
-  }
-
-  const ranked = [...fused.values()]
-    .sort((left, right) => right.rrfScore - left.rrfScore)
-    .slice(0, topK)
-    .map(({ document, rrfScore, retrievalSources }) => ({
-      ...document,
-      score: rrfScore,
-      metadata: {
-        ...(document.metadata ?? {}),
-        retrieval_sources: [...retrievalSources].join(",")
-      }
-    }));
 
   return {
     documents: ranked,
