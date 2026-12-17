@@ -6,7 +6,7 @@ The initial schema lives in `database/migrations/001_initial_schema.sql`.
 - Workspace and membership: tenant boundary and role assignment.
 - Document and document version: logical source plus immutable ingested versions.
 - Document chunk: extracted passage with page, section, checksum and optional embedding. PostgreSQL full-text search reads canonical chunk content; Moss stores the hybrid retrieval index.
-- Research entity and relation: graph nodes and evidence-linked edges. Canonical entity names/types also participate in indexed PostgreSQL full-text RAG.
+- Research entity and relation: graph nodes and evidence-linked edges. Canonical entity names/types and relationship types/connected entity names also participate in indexed PostgreSQL full-text RAG.
 - Finding and finding evidence: claim status plus explicit supporting, contradicting or contextual passages.
 - Experiment: structured outcomes, including failed and inconclusive runs; synthetic demo data is explicitly labelled. Experiments participate in PostgreSQL full-text RAG.
 - Finding: a researcher-assessed statement with an explicit status and evidence links; findings also participate in PostgreSQL full-text RAG.
