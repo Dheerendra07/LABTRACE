@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10131b">
+  <meta name="description" content="LABTRACE — evidence-aware research intelligence for AI/ML teams.">
+  <title>LABTRACE — Research Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/console/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/console" aria-label="LABTRACE home">
+        <span class="brand-mark">L</span>
+        <span><strong>LABTRACE</strong><small>RESEARCH INTELLIGENCE</small></span>
+      </a>
+      <div class="workspace-label">WORKSPACE</div>
+      <button class="nav-item active" data-view="research"><span class="nav-icon">⌕</span> Research desk</button>
+      <button class="nav-item" data-view="sources"><span class="nav-icon">▤</span> Source library</button>
+      <div class="sidebar-bottom">
+        <div class="privacy-note"><span class="privacy-dot"></span><div><strong>Evidence-first mode</strong><small>Source-linked answers only</small></div></div>
+        <div class="version">STANDALONE PREVIEW · V0.2</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">L</span><strong>LABTRACE</strong></div>
+        <div class="crumb">RESEARCH WORKSPACE <span>/</span> <b id="topContext">Research desk</b></div>
+        <div class="top-actions">
+          <span class="status-pill" id="apiStatus"><i></i> Checking API</span>
+          <button class="icon-button" id="settingsButton" aria-label="Open access settings">⚙</button>
+        </div>
+      </header>
+
+      <section class="content" id="researchView">
+        <div class="hero">
+          <div class="eyebrow"><span class="eyebrow-line"></span> AI / ML RESEARCH MEMORY</div>
+          <h1>Keep the evidence.<br><em>Continue the research.</em></h1>
+          <p class="hero-copy">Search across research records, recover previous findings, and inspect the sources behind every answer.</p>
+          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>PRIVATE WORKSPACE · API CONNECTED</span></div>
+        </div>
+
+        <div class="status-grid">
+          <article class="mini-stat"><span>INFERENCE PROVIDER</span><strong id="providerValue">Moss</strong><small id="providerDetail">Connection not checked</small></article>
+          <article class="mini-stat"><span>RETRIEVAL INDEX</span><strong id="indexValue">—</strong><small>Configured server index</small></article>
+          <article class="mini-stat"><span>ACCESS CONTROL</span><strong id="accessValue">Token required</strong><small>Token stays in this tab's memory</small></article>
+        </div>
+
+        <div class="section-heading">
+          <div><span class="section-kicker">01 — SOURCE MATERIAL</span><h2>Build your evidence base</h2></div>
+          <span class="subtle-tag">PDF · MAX 15 MB · 200 PAGES</span>
+        </div>
+        <section class="upload-panel">
+          <div class="drop-zone" id="dropZone">
+            <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
+            <div class="upload-glyph">↥</div>
+            <strong>Drop a research paper here</strong>
+            <span>or <button class="text-button" id="browseButton" type="button">browse files</button></span>
+            <small id="fileName">Selectable-text PDF · up to 15 MB</small>
+          </div>
+          <div class="upload-controls">
+            <label class="field-label" for="uploadMode">INDEX ACTION</label>
+            <select id="uploadMode">
+              <option value="create">Create a new research index</option>
+              <option value="add">Add to the existing index</option>
+            </select>
+            <button class="primary-button" id="uploadButton" disabled>Process research PDF <span>↗</span></button>
+            <p class="micro-copy">Original PDF is stored by the API. Extracted page chunks are sent to the configured Moss index.</p>
+          </div>
+        </section>
+        <div id="uploadResult" class="result-panel hidden" aria-live="polite"></div>
+
+        <div class="section-heading query-heading">
+          <div><span class="section-kicker">02 — EVIDENCE RETRIEVAL</span><h2>Ask your research memory</h2></div>
+          <span class="subtle-tag">HYBRID RETRIEVAL + MOSS INFERENCE</span>
+        </div>
+        <section class="query-panel">
+          <label for="questionInput" class="field-label">RESEARCH QUESTION</label>
+          <textarea id="questionInput" rows="3" maxlength="2000" placeholder="What did our previous experiments report about retrieval quality?"></textarea>
+          <div class="query-bottom"><span class="micro-copy">Answers must cite retrieved sources. Missing evidence should remain unknown.</span><button class="primary-button" id="askButton">Search evidence <span>↗</span></button></div>
+        </section>
+        <section id="answerPanel" class="answer-panel hidden" aria-live="polite">
+          <div class="answer-head"><span class="section-kicker">RESEARCH RESPONSE</span><span class="subtle-tag" id="latencyLabel">—</span></div>
+          <div class="answer-text" id="answerText"></div>
+          <div id="citationWarning" class="warning hidden"></div>
+          <div class="evidence-list"><div class="evidence-title">RETRIEVED EVIDENCE <span id="evidenceCount"></span></div><div id="evidenceItems"></div></div>
+        </section>
+        <footer class="footer-note">LABTRACE DOES NOT CERTIFY SCIENTIFIC TRUTH. VERIFY IMPORTANT FINDINGS AGAINST THE ORIGINAL SOURCE.</footer>
+      </section>
+
+      <section class="content hidden" id="sourcesView">
+        <div class="section-heading"><div><span class="section-kicker">SOURCE LIBRARY</span><h2>Research sources</h2></div></div>
+        <div class="empty-library"><div class="empty-icon">▤</div><h3>Source catalogue is being built</h3><p>Uploaded source metadata currently appears in the processing results and answer evidence. A persistent database-backed library is the next milestone.</p><button class="secondary-button" id="backToResearch">Return to research desk</button></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="settingsDialog" class="settings-dialog">
+    <form method="dialog" class="dialog-head"><div><span class="section-kicker">SERVER ACCESS</span><h2>Connect to LABTRACE</h2></div><button class="icon-button" aria-label="Close settings">×</button></form>
+    <div class="dialog-body">
+      <p>Enter the bootstrap token configured in the API server's <code>LABTRACE_ADMIN_TOKEN</code>. It is held only in this tab's memory and is not saved to local storage.</p>
+      <label class="field-label" for="tokenInput">SERVER TOKEN</label>
+      <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your server token">
+      <div class="dialog-actions"><button class="secondary-button" id="clearToken" type="button">Clear</button><button class="primary-button" id="saveToken" type="button">Use token</button></div>
+      <small id="tokenFeedback" class="micro-copy"></small>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/console/app.js" defer></script>
+</body>
+</html>
