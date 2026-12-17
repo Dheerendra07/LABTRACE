@@ -12,6 +12,7 @@ import {
   listFindings,
   listPdfSources,
   persistPdfSource,
+  retrieveDatabaseEvidence,
   verifyRetrievedEvidence
 } from "./research-repository";
 import { databaseConfigured, pool } from "./pool";
@@ -71,6 +72,12 @@ dbDescribe("PostgreSQL research repository", () => {
 
     const sources = await listPdfSources();
     expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
+
+    const documentSearch = await retrieveDatabaseEvidence("retrieval experiment outcome", 5);
+    const documentHit = documentSearch.find((item) => item.id === chunkId);
+    expect(documentHit?.metadata.source_type).toBe("uploaded_pdf");
+    const verifiedDocumentHit = await verifyRetrievedEvidence(documentHit ? [documentHit] : []);
+    expect(verifiedDocumentHit[0]?.metadata?.provenance_status).toBe("database_verified");
 
     const secondSourceKey = randomUUID();
     const secondVersionId = randomUUID();
@@ -176,6 +183,16 @@ dbDescribe("PostgreSQL research repository", () => {
     const findings = await listFindings() as Array<{ id: string; evidence: Array<{ chunkId: string }> }>;
     const saved = findings.find((item) => item.id === finding.id);
     expect(saved?.evidence[0]?.chunkId).toBe(chunkId);
+
+    const findingSearch = await retrieveDatabaseEvidence("retrieval experiment outcome", 10);
+    const findingHit = findingSearch.find((item) => item.id === finding.id);
+    expect(findingHit?.metadata.source_type).toBe("research_finding");
+    const verifiedFinding = await verifyRetrievedEvidence(findingHit ? [findingHit] : []);
+    expect(verifiedFinding[0]?.metadata).toMatchObject({
+      finding_status: "inconclusive",
+      source_kind: "paper",
+      provenance_status: "database_verified"
+    });
   });
 
   it("persists experiment outcomes including inconclusive", async () => {
@@ -192,6 +209,16 @@ dbDescribe("PostgreSQL research repository", () => {
     const experiments = await listExperiments() as Array<{ id: string; outcomeStatus: string; isSynthetic: boolean }>;
     const saved = experiments.find((item) => item.id === experiment.id);
     expect(saved).toMatchObject({ outcomeStatus: "inconclusive", isSynthetic: true });
+
+    const experimentSearch = await retrieveDatabaseEvidence("synthetic test hypothesis", 10);
+    const experimentHit = experimentSearch.find((item) => item.id === experiment.id);
+    expect(experimentHit?.metadata.source_type).toBe("experiment_record");
+    const verifiedExperiment = await verifyRetrievedEvidence(experimentHit ? [experimentHit] : []);
+    expect(verifiedExperiment[0]?.metadata).toMatchObject({
+      outcome_status: "inconclusive",
+      is_synthetic: "true",
+      provenance_status: "database_verified"
+    });
   });
 
   it("connects graph entities within the default workspace", async () => {
