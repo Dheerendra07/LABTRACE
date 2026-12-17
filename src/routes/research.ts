@@ -461,6 +461,7 @@ researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, as
         status: "insufficient_evidence",
         answer: "I could not retrieve supporting research evidence for this question.",
         citations: [],
+        retrievalSources: retrieval.sources,
         retrievalMs: retrieval.retrievalMs
       });
       return;
@@ -473,6 +474,7 @@ researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, as
         answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
         citations: [],
         retrievedEvidence: [],
+        retrievalSources: retrieval.sources,
         unverifiedResultsDiscarded: retrieval.documents.length,
         retrievalMs: retrieval.retrievalMs
       });
