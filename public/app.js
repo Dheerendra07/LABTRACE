@@ -173,27 +173,104 @@
     const button = $("askButton");
     setBusy(button, true, "Retrieving evidence…");
     $("answerPanel").classList.add("hidden");
-    try {
-      const result = await api("/api/v1/research/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, topK: 6 })
-      });
+    $("answerText").textContent = "";
+    lastRetrievedEvidence = [];
+
+    const applyResult = (result) => {
       $("answerText").textContent = result.answer || "No answer was returned.";
-      $("latencyLabel").textContent = `RETRIEVAL ${Number(result.retrievalMs || 0).toFixed(1)} MS · ${result.model || "NO MODEL"}`;
+      const firstToken = result.firstTokenMs == null ? "" : ` · FIRST TOKEN ${Number(result.firstTokenMs).toFixed(0)} MS`;
+      const generation = result.generationMs == null ? "" : ` · GENERATION ${Number(result.generationMs).toFixed(0)} MS`;
+      $("latencyLabel").textContent = `RETRIEVAL ${Number(result.retrievalMs || 0).toFixed(1)} MS${firstToken}${generation} · ${result.model || "NO MODEL"}`;
       const warning = $("citationWarning");
       const messages = [];
       if (result.citationValidation?.warning) messages.push(result.citationValidation.warning);
       if (result.citationValidation?.unknownLabels?.length) messages.push(`Unknown citation labels: ${result.citationValidation.unknownLabels.join(", ")}`);
+      if (result.unverifiedResultsDiscarded > 0) messages.push(`${result.unverifiedResultsDiscarded} unverified retrieval result(s) were excluded.`);
       warning.textContent = messages.join(" ");
       warning.classList.toggle("hidden", messages.length === 0);
       lastRetrievedEvidence = result.retrievedEvidence || [];
       $("saveAnswerFinding").disabled = !accessToken || !lastRetrievedEvidence.some((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId));
       renderEvidence(lastRetrievedEvidence.length ? lastRetrievedEvidence : result.citations || []);
       $("answerPanel").classList.remove("hidden");
+    };
+
+    try {
+      const response = await fetch("/api/v1/research/query/stream", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ question, topK: 6 })
+      });
+      const contentType = response.headers.get("content-type") || "";
+      if (!response.ok) {
+        let message = `Request failed (${response.status})`;
+        try { message = (await response.json()).error?.message || message; } catch {}
+        throw new Error(message);
+      }
+
+      if (!contentType.includes("text/event-stream")) {
+        applyResult(await response.json());
+        $("answerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+
+      $("answerPanel").classList.remove("hidden");
+      $("latencyLabel").textContent = "RETRIEVAL COMPLETE · GENERATING";
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Streaming response body is unavailable.");
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let completed = false;
+
+      const processBlock = (block) => {
+        let eventName = "message";
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) return;
+        const payload = JSON.parse(dataLines.join("\n"));
+        if (eventName === "meta") {
+          lastRetrievedEvidence = payload.retrievedEvidence || [];
+          $("latencyLabel").textContent = `RETRIEVAL ${Number(payload.retrievalMs || 0).toFixed(1)} MS · GENERATING`;
+          renderEvidence(lastRetrievedEvidence);
+          $("saveAnswerFinding").disabled = true;
+          $("answerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+        } else if (eventName === "delta") {
+          $("answerText").textContent += payload.text || "";
+        } else if (eventName === "complete") {
+          completed = true;
+          applyResult(payload);
+        } else if (eventName === "error") {
+          throw new Error(payload.message || "Streaming request failed.");
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          processBlock(block);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) processBlock(buffer);
+      if (!completed) throw new Error("The answer stream ended before the final citation check.");
       $("answerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
       toast(error.message);
+      if ($("answerText").textContent) {
+        const warning = $("citationWarning");
+        warning.textContent = "The stream ended before final citation validation. Do not rely on the partial answer.";
+        warning.classList.remove("hidden");
+      }
     } finally {
       setBusy(button, false, "");
     }
