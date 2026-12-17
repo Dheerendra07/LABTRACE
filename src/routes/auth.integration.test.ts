@@ -141,7 +141,7 @@ authDescribe("account bootstrap and session authentication", () => {
       };
       createdInvitationIds.push(viewerInviteBody.invitation.id);
       expect(viewerInviteBody.invitation).toMatchObject({ email: viewerEmail, role: "viewer" });
-      expect(viewerInviteBody.delivery).toBeUndefined();
+      expect(viewerInviteBody.delivery).toBe("manual_link");
 
       const preview = await fetch(`${baseUrl}/api/v1/auth/invitations/preview`, {
         method: "POST",
