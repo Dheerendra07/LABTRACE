@@ -74,7 +74,7 @@ function requireAdminToken(req: Request, res: Response, next: NextFunction): voi
   next();
 }
 
-const metadataSchema = z.record(z.string().max(200));
+const metadataSchema = z.record(z.string(), z.string().max(200));
 const documentSchema = z.object({
   id: z.string().min(1).max(128),
   text: z.string().min(1).max(15_000),
