@@ -259,3 +259,71 @@ export async function getResearchGraph(): Promise<{ nodes: unknown[]; edges: unk
   ]);
   return { nodes: nodes.rows, edges: edges.rows };
 }
+
+
+export async function createFinding(input: {
+  statement: string;
+  status: "supported" | "contradicted" | "inconclusive" | "unknown";
+  sourceKind: "paper" | "experiment" | "researcher_note" | "system_synthesis";
+  evidence: Array<{
+    chunkId: string;
+    evidenceRole: "supports" | "contradicts" | "context";
+    note?: string;
+  }>;
+}): Promise<{ id: string }> {
+  const id = randomUUID();
+  await withTransaction(async (client) => {
+    const workspaceId = await getDefaultWorkspaceId(client);
+    await client.query(
+      "INSERT INTO findings (id, workspace_id, statement, status, source_kind) VALUES ($1,$2,$3,$4,$5)",
+      [id, workspaceId, input.statement, input.status, input.sourceKind]
+    );
+
+    for (const item of input.evidence) {
+      await client.query(
+        `INSERT INTO finding_evidence (workspace_id, finding_id, chunk_id, evidence_role, note)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [workspaceId, id, item.chunkId, item.evidenceRole, item.note ?? null]
+      );
+    }
+
+    await client.query(
+      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'finding.created','finding',$2,$3::jsonb)",
+      [workspaceId, id, JSON.stringify({ status: input.status, sourceKind: input.sourceKind, evidenceCount: input.evidence.length })]
+    );
+  });
+  return { id };
+}
+
+export async function listFindings(): Promise<unknown[]> {
+  const db = await requireDatabase();
+  const result = await db.query(
+    `SELECT f.id, f.statement, f.status, f.source_kind AS "sourceKind",
+            f.created_at AS "createdAt",
+            COALESCE(
+              json_agg(
+                json_build_object(
+                  'chunkId', dc.id,
+                  'role', fe.evidence_role,
+                  'note', fe.note,
+                  'documentTitle', d.title,
+                  'fileName', dv.source_file_name,
+                  'page', dc.page_start,
+                  'sha256', dc.content_sha256
+                )
+              ) FILTER (WHERE dc.id IS NOT NULL),
+              '[]'::json
+            ) AS evidence
+     FROM findings f
+     JOIN workspaces w ON w.id = f.workspace_id
+     LEFT JOIN finding_evidence fe ON fe.workspace_id = f.workspace_id AND fe.finding_id = f.id
+     LEFT JOIN document_chunks dc ON dc.workspace_id = fe.workspace_id AND dc.id = fe.chunk_id
+     LEFT JOIN document_versions dv ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
+     LEFT JOIN documents d ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+     WHERE w.is_default = TRUE
+     GROUP BY f.id
+     ORDER BY f.created_at DESC
+     LIMIT 200`
+  );
+  return result.rows;
+}
