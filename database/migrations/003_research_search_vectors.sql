@@ -31,3 +31,12 @@ CREATE INDEX experiments_search_gin_idx
 
 CREATE INDEX findings_search_gin_idx
   ON findings USING GIN (search_vector);
+
+ALTER TABLE research_entities
+  ADD COLUMN search_vector tsvector
+  GENERATED ALWAYS AS (
+    to_tsvector('english', coalesce(entity_type, '') || ' ' || coalesce(canonical_name, ''))
+  ) STORED;
+
+CREATE INDEX research_entities_search_gin_idx
+  ON research_entities USING GIN (search_vector);
