@@ -1,20 +1,39 @@
-# Moss inference integration
+# Moss integration: current implementation
 
-The provider adapter is intentionally not wired to a guessed endpoint or SDK.
+LABTRACE uses the official Node SDK `@moss-js/moss`.
 
-Before implementation, verify from the official Moss dashboard or documentation:
-- API base URL and version
-- Authentication header / token format
-- Supported model identifiers
-- Request schema and streaming behavior
-- Response schema, errors, rate limits and timeout guidance
-- Data retention / privacy behavior and usage costs
+## Two responsibilities in one SDK
+- `MossClient`: creates a project index, adds/upserts source chunks, loads the index and performs hybrid search.
+- `MossInference`: generates the research answer from the retrieved evidence pack using `moss/fastlane-1`.
 
-Implementation contract:
-- Keep provider-specific transport inside `src/providers/moss`.
-- Expose a small typed interface to application services.
-- Add request timeout, bounded retries for transient failures, and structured error mapping.
-- Never log authorization headers, prompts containing private research, or raw provider responses by default.
-- Add contract tests using sanitized fixtures before enabling live requests.
+## Server-side configuration
+- `MOSS_PROJECT_ID`
+- `MOSS_PROJECT_KEY`
+- `MOSS_INDEX_NAME` (default: `labtrace-research-v1`)
+- `MOSS_MODEL` (default: `moss/fastlane-1`)
+- `LABTRACE_ADMIN_TOKEN` (at least 32 random characters)
 
-Do not paste API keys into chat or commit them. Configure secrets in the deployment environment.
+Never put these values in browser code or Git history.
+
+## Request flow
+1. Authorized server request creates the initial index or upserts documents.
+2. MossClient loads the configured index and retrieves top-k candidates using a hybrid alpha setting.
+3. LABTRACE assigns temporary citation labels E1...En to the retrieved passages.
+4. MossInference receives the question, evidence text and strict grounding instructions.
+5. The API extracts only citation labels present in the retrieved set and reports unrecognized labels.
+6. The API returns the answer, citations, retrieved evidence and retrieval latency.
+
+## Manual smoke test
+Use only a local terminal or trusted deployment environment. Do not paste secrets into chat.
+
+1. Configure all environment values in a local `.env` or deployment secret manager.
+2. Create the index by posting prepared source chunks to `/api/v1/research/index`.
+3. Query it through `/api/v1/research/query`.
+4. Verify the response's citation source IDs and page metadata against the original documents.
+5. Record request ID, model, retrieval latency, inference latency (to be added) and actual usage from the Moss dashboard.
+
+## Known limitations
+- No PDF/DOCX parser is wired yet. The index endpoint accepts already-extracted text chunks only.
+- Citation validation checks label membership, not semantic entailment. A future verifier must check each claim against its supporting source and allow abstention.
+- The bootstrap token is not a replacement for application authentication or workspace-level access control.
+- Moss inference quota and project limits must be checked in the provider dashboard.
