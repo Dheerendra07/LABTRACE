@@ -37,3 +37,16 @@ Use only a local terminal or trusted deployment environment. Do not paste secret
 - Citation validation checks label membership, not semantic entailment. A future verifier must check each claim against its supporting source and allow abstention.
 - The bootstrap token is not a replacement for application authentication or workspace-level access control.
 - Moss inference quota and project limits must be checked in the provider dashboard.
+
+
+## Manual live smoke test
+
+A manual-only GitHub Actions workflow exists at **Actions → Moss Live Smoke Test → Run workflow**.
+
+Before running it, add two GitHub Actions repository secrets:
+- `MOSS_PROJECT_ID`
+- `MOSS_PROJECT_KEY`
+
+The workflow creates or updates one dedicated `labtrace-smoke-test` index with a clearly labelled synthetic record, checks that Moss retrieval returns it, then makes one short inference request. It prints retrieval/inference timings and usage returned by the SDK.
+
+This live workflow is not part of normal CI and is not scheduled. Running it makes real Moss API calls and may consume account quota. Do not run it unless you have reviewed the usage limits in your Moss dashboard. Never place the values in source files, workflow YAML, issues or chat.
