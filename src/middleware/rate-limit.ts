@@ -1,6 +1,6 @@
 import { rateLimit } from "express-rate-limit";
 
-function jsonRateLimit(limit: number, windowMs: number, code: string, message: string) {
+export function createRateLimiter(limit: number, windowMs: number, code: string, message: string) {
   return rateLimit({
     windowMs,
     limit,
@@ -22,7 +22,7 @@ function jsonRateLimit(limit: number, windowMs: number, code: string, message: s
  * In-memory counters are suitable for the current single-process prototype.
  * A multi-instance deployment must move these counters to a shared store.
  */
-export const apiRateLimiter = jsonRateLimit(
+export const apiRateLimiter = createRateLimiter(
   180,
   15 * 60 * 1000,
   "API_RATE_LIMITED",
