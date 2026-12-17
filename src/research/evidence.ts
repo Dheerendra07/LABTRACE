@@ -10,6 +10,9 @@ export interface CitationReference {
   originalFileName?: string;
   sourceType?: string;
   entityType?: string;
+  relationType?: string;
+  sourceEntityId?: string;
+  targetEntityId?: string;
   snippet?: string;
   sourceKey?: string;
   downloadPath?: string;
@@ -27,6 +30,9 @@ export function buildCitationReferences(documents: RetrievedDocument[]): Citatio
     originalFileName: document.metadata?.original_file_name,
     sourceType: document.metadata?.source_type,
     entityType: document.metadata?.entity_type,
+    relationType: document.metadata?.relation_type,
+    sourceEntityId: document.metadata?.source_entity_id,
+    targetEntityId: document.metadata?.target_entity_id,
     snippet: document.text.slice(0, 280),
     sourceKey: document.metadata?.source_key,
     downloadPath: document.metadata?.source_key
