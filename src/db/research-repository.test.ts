@@ -233,7 +233,7 @@ dbDescribe("PostgreSQL research repository", () => {
     });
     createdEntities.push(question.id, method.id);
 
-    await createResearchRelation({
+    const relation = await createResearchRelation({
       sourceEntityId: question.id,
       targetEntityId: method.id,
       relationType: "TESTED_BY",
@@ -251,6 +251,19 @@ dbDescribe("PostgreSQL research repository", () => {
     expect(verifiedEntity[0]?.metadata).toMatchObject({
       title: questionName,
       entity_type: "question",
+      provenance_status: "database_verified"
+    });
+
+    const relationshipSearch = await retrieveDatabaseEvidence("Synthetic question", 10);
+    const relationshipHit = relationshipSearch.find((item) => item.id === relation.id);
+    expect(relationshipHit?.metadata.source_type).toBe("research_relationship");
+    const verifiedRelationship = await verifyRetrievedEvidence(
+      relationshipHit ? [relationshipHit] : []
+    );
+    expect(verifiedRelationship[0]?.metadata).toMatchObject({
+      relation_type: "TESTED_BY",
+      source_entity_id: question.id,
+      target_entity_id: method.id,
       provenance_status: "database_verified"
     });
   });
