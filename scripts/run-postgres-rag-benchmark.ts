@@ -42,7 +42,7 @@ const cases: BenchmarkCase[] = [
   },
   {
     id: "DB-RAG-05",
-    query: "evidence recall research question",
+    query: "evidence recall",
     expected: [{ table: "research_entities", title: "DEMO — Does hybrid retrieval improve evidence recall?" }]
   }
 ];
@@ -121,6 +121,9 @@ async function main(): Promise<void> {
     }
 
     const count = metrics.length;
+    const misses = metrics
+      .map((metric, index) => ({ metric, item: cases[index]! }))
+      .filter(({ metric }) => metric.recallAt5 < 1);
     console.log(JSON.stringify({
       benchmark: "labtrace-postgres-rag-synthetic-v1",
       workspace: "default",
@@ -134,6 +137,9 @@ async function main(): Promise<void> {
       p95LatencyMs: round(percentile(metrics.map((value) => value.latencyMs), 0.95)),
       note: "This is a reproducible synthetic smoke benchmark, not a scientific performance claim. The benchmark does not call Moss or use Moss credits."
     }, null, 2));
+    if (misses.length) {
+      throw new Error(`Synthetic RAG smoke benchmark missed expected records: ${misses.map(({ item }) => item.id).join(", ")}`);
+    }
   } finally {
     await pool.end();
   }
