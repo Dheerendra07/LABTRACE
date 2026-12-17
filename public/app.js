@@ -37,6 +37,8 @@
       $("providerDetail").textContent = state.mossConfigured ? "Credentials configured" : "Server credentials missing";
       $("indexValue").textContent = state.indexName;
       $("accessValue").textContent = accessToken ? "Token supplied" : "Token required";
+      $("databaseValue").textContent = state.databaseConnected ? "Connected" : "Unavailable";
+      $("databaseDetail").textContent = state.databaseConnected ? "PostgreSQL is reachable" : state.databaseConfigured ? "Configured but not reachable" : "DATABASE_URL is missing";
     } catch (error) {
       $("apiStatus").classList.add("offline");
       $("apiStatus").textContent = "API UNAVAILABLE";
