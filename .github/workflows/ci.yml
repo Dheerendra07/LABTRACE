@@ -37,6 +37,8 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm run build
+      - name: Type-check operational scripts
+        run: npx tsc --noEmit --target ES2022 --module commonjs --moduleResolution node --strict --esModuleInterop --skipLibCheck --types node scripts/seed-demo-index.ts scripts/seed-demo-workspace.ts scripts/run-retrieval-benchmark.ts scripts/run-moss-smoke-test.ts
       - run: npm run db:migrate
       - run: npm test
       - name: Check browser JavaScript syntax
