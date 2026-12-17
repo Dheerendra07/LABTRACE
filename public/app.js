@@ -198,7 +198,7 @@
       warning.textContent = messages.join(" ");
       warning.classList.toggle("hidden", messages.length === 0);
       lastRetrievedEvidence = result.retrievedEvidence || [];
-      $("saveAnswerFinding").disabled = !accessToken || !lastRetrievedEvidence.some((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId));
+      $("saveAnswerFinding").disabled = result.status === "retrieval_only" || !accessToken || !lastRetrievedEvidence.some((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId));
       renderEvidence(lastRetrievedEvidence.length ? lastRetrievedEvidence : result.citations || []);
       $("answerPanel").classList.remove("hidden");
     };
