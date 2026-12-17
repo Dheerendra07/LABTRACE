@@ -4,7 +4,7 @@
   "private": true,
   "description": "Evidence-aware research intelligence platform",
   "engines": {
-    "node": ">=20.16.0"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
