@@ -191,7 +191,8 @@
                 body: JSON.stringify({ role: select.value })
               });
               toast("Member role updated.");
-              await loadWorkspaceAdmin();
+              $("inviteRoleSelect").querySelector('option[value="admin"]').hidden = currentUser.role !== "owner";
+        await loadWorkspaceAdmin();
             } catch (error) { toast(error.message); }
           });
           row.append(select, save);
