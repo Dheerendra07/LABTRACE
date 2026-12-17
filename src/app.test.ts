@@ -164,7 +164,8 @@ describe("LABTRACE API", () => {
       const response = await fetch(`${baseUrl}/console/`);
       const markup = await response.text();
       expect(response.status).toBe(200);
-      expect(markup).toContain("Create the first owner");
+      expect(markup).toContain("Sign in to LABTRACE");
+      expect(markup).toContain('id="authTitle"');
       expect(markup).toContain('id="bootstrapTokenInput"');
       expect(markup).toContain('id="emailInput"');
       expect(markup).toContain('id="passwordInput"');
