@@ -109,10 +109,10 @@ function buildEvidenceInput(question: string, evidence: RetrievedDocument[]): st
     const reference = `E${index + 1}`;
     const title = item.metadata?.title ?? item.id;
     const page = item.metadata?.page ? `, page ${item.metadata.page}` : "";
-    return `[${reference}] Source: ${title}${page}\\nSource ID: ${item.id}\\nText: ${item.text}`;
-  }).join("\\n\\n");
+    return `[${reference}] Source: ${title}${page}\nSource ID: ${item.id}\nText: ${item.text}`;
+  }).join("\n\n");
 
-  return `Research question: ${question}\\n\\nRetrieved evidence:\\n${evidenceBlock || "No evidence was retrieved."}\\n\\nAnswer the question. State limitations and unresolved conflicts. Cite every material factual statement with the evidence labels above. If evidence is insufficient, abstain rather than guess.`;
+  return `Research question: ${question}\n\nRetrieved evidence:\n${evidenceBlock || "No evidence was retrieved."}\n\nAnswer the question. State limitations and unresolved conflicts. Cite every material factual statement with the evidence labels above. If evidence is insufficient, abstain rather than guess.`;
 }
 
 export async function generateResearchAnswer(
