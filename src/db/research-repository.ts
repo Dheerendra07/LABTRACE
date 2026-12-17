@@ -4,6 +4,8 @@ import { databaseConfigured, requireDatabase, withTransaction } from "./pool";
 
 export interface SourceSummary {
   id: string;
+  sourceKey: string;
+  versionId: string;
   title: string;
   documentType: string;
   fileName: string;
@@ -12,6 +14,13 @@ export interface SourceSummary {
   version: number;
   chunkCount: number;
   ingestedAt: string;
+}
+
+export interface PersistedPdfVersion {
+  documentId: string;
+  sourceKey: string;
+  versionId: string;
+  versionNumber: number;
 }
 
 async function getDefaultWorkspaceId(client: import("pg").PoolClient): Promise<string> {
@@ -25,31 +34,58 @@ async function getDefaultWorkspaceId(client: import("pg").PoolClient): Promise<s
 export async function persistPdfSource(
   prepared: PreparedPdf,
   originalName: string,
-  byteSize: number
-): Promise<void> {
-  await withTransaction(async (client) => {
+  byteSize: number,
+  existingDocumentId?: string
+): Promise<PersistedPdfVersion> {
+  return await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
+    const documentId = existingDocumentId ?? prepared.sourceKey;
 
-    await client.query(
-      `INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
-       VALUES ($1, $2, $3, 'paper', $4)`,
-      [prepared.sourceKey, workspaceId, prepared.title, originalName]
+    if (existingDocumentId) {
+      const existing = await client.query<{ id: string }>(
+        "SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE",
+        [existingDocumentId, workspaceId]
+      );
+      if (!existing.rows[0]) {
+        throw new Error("The selected document does not exist in the active workspace.");
+      }
+    } else {
+      await client.query(
+        \`INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
+         VALUES ($1, $2, $3, 'paper', $4)\`,
+        [documentId, workspaceId, prepared.title, originalName]
+      );
+    }
+
+    const versionResult = await client.query<{ version_number: number }>(
+      "SELECT COALESCE(MAX(version_number), 0) + 1 AS version_number FROM document_versions WHERE workspace_id = $1 AND document_id = $2",
+      [workspaceId, documentId]
     );
+    const versionNumber = versionResult.rows[0]?.version_number ?? 1;
 
     await client.query(
-      `INSERT INTO document_versions
+      \`INSERT INTO document_versions
        (id, workspace_id, document_id, version_number, sha256, storage_key, mime_type, byte_size, source_file_name)
-       VALUES ($1, $2, $3, 1, $4, $5, 'application/pdf', $6, $7)`,
-      [prepared.versionId, workspaceId, prepared.sourceKey, prepared.sha256, `${prepared.sourceKey}.pdf`, byteSize, originalName]
+       VALUES ($1, $2, $3, $4, $5, $6, 'application/pdf', $7, $8)\`,
+      [
+        prepared.versionId,
+        workspaceId,
+        documentId,
+        versionNumber,
+        prepared.sha256,
+        \`\${prepared.sourceKey}.pdf\`,
+        byteSize,
+        originalName
+      ]
     );
 
     for (let index = 0; index < prepared.documents.length; index += 1) {
       const item = prepared.documents[index]!;
       await client.query(
-        `INSERT INTO document_chunks
+        \`INSERT INTO document_chunks
          (id, workspace_id, document_version_id, ordinal, page_start, page_end,
           section_path, content, content_sha256, token_count)
-         VALUES ($1, $2, $3, $4, $5, $5, ARRAY[]::TEXT[], $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $5, ARRAY[]::TEXT[], $6, $7, $8)\`,
         [
           item.id,
           workspaceId,
@@ -64,43 +100,83 @@ export async function persistPdfSource(
     }
 
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.ingested', 'document', $2, $3::jsonb)`,
-      [workspaceId, prepared.sourceKey, JSON.stringify({
+      \`INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.version_ingested', 'document_version', $2, $3::jsonb)\`,
+      [workspaceId, prepared.versionId, JSON.stringify({
+        documentId,
+        versionNumber,
+        sourceKey: prepared.sourceKey,
         fileName: originalName,
         sha256: prepared.sha256,
         pageCount: prepared.pageCount,
         chunks: prepared.documents.length
       })]
     );
+
+    return {
+      documentId,
+      sourceKey: prepared.sourceKey,
+      versionId: prepared.versionId,
+      versionNumber
+    };
   });
 }
 
-export async function deletePdfSource(sourceKey: string): Promise<void> {
+export async function deletePdfSource(
+  persisted: PersistedPdfVersion
+): Promise<void> {
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
     await client.query(
-      "DELETE FROM documents WHERE id = $1 AND workspace_id = $2",
-      [sourceKey, workspaceId]
+      "DELETE FROM document_versions WHERE id = $1 AND document_id = $2 AND workspace_id = $3",
+      [persisted.versionId, persisted.documentId, workspaceId]
     );
+
+    if (persisted.versionNumber === 1) {
+      await client.query(
+        \`DELETE FROM documents d
+         WHERE d.id = $1 AND d.workspace_id = $2
+           AND NOT EXISTS (
+             SELECT 1 FROM document_versions dv
+             WHERE dv.document_id = d.id AND dv.workspace_id = d.workspace_id
+           )\`,
+        [persisted.documentId, workspaceId]
+      );
+    }
+
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.ingestion_rolled_back', 'document', $2, '{}'::jsonb)`,
-      [workspaceId, sourceKey]
+      \`INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.version_ingestion_rolled_back', 'document_version', $2, $3::jsonb)\`,
+      [workspaceId, persisted.versionId, JSON.stringify({
+        documentId: persisted.documentId,
+        sourceKey: persisted.sourceKey,
+        versionNumber: persisted.versionNumber
+      })]
     );
   });
+}
+
+export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boolean> {
+  const db = await requireDatabase();
+  const result = await db.query(
+    \`SELECT 1
+     FROM document_versions dv
+     JOIN documents d
+       ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+     JOIN workspaces w ON w.id = d.workspace_id
+     WHERE w.is_default = TRUE AND dv.storage_key = $1
+     LIMIT 1\`,
+    [\`\${sourceKey}.pdf\`]
+  );
+  return Boolean(result.rows[0]);
 }
 
 export async function listPdfSources(): Promise<SourceSummary[]> {
   const db = await requireDatabase();
-  const workspaceResult = await db.query<{ id: string }>(
-    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
-  );
-  const workspaceId = workspaceResult.rows[0]?.id;
-  if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
-
   const result = await db.query<{
     id: string;
+    source_key: string;
+    version_id: string;
     title: string;
     document_type: string;
     file_name: string;
@@ -110,22 +186,25 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     chunk_count: string;
     ingested_at: Date;
   }>(
-    `SELECT d.id, d.title, d.document_type,
+    \`SELECT d.id, regexp_replace(dv.storage_key, '\\.pdf$', '') AS source_key,
+            dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
             dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
      FROM documents d
      JOIN document_versions dv ON dv.workspace_id = d.workspace_id AND dv.document_id = d.id
      LEFT JOIN document_chunks dc ON dc.workspace_id = dv.workspace_id AND dc.document_version_id = dv.id
-     WHERE d.workspace_id = $1
-     GROUP BY d.id, d.title, d.document_type, dv.source_file_name, dv.sha256,
-              dv.byte_size, dv.version_number, dv.ingested_at
+     JOIN workspaces w ON w.id = d.workspace_id
+     WHERE w.is_default = TRUE
+     GROUP BY d.id, dv.id, d.title, d.document_type, dv.storage_key,
+              dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number, dv.ingested_at
      ORDER BY dv.ingested_at DESC
-     LIMIT 100`,
-    [workspaceId]
+     LIMIT 200\`
   );
 
   return result.rows.map((row) => ({
     id: row.id,
+    sourceKey: row.source_key,
+    versionId: row.version_id,
     title: row.title,
     documentType: row.document_type,
     fileName: row.file_name,
