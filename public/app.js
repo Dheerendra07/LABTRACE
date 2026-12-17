@@ -71,8 +71,14 @@
       const title = document.createElement("strong");
       title.textContent = `[${item.label}] ${item.title}`;
       const meta = document.createElement("small");
-      meta.textContent = `SOURCE ${item.sourceId} · ${item.version ? `VERSION ${item.version} · ` : ""}${item.page ? `PAGE ${item.page} · ` : ""}SCORE ${Number(item.score).toFixed(3)}`;
+      const sourceType = item.sourceType === "uploaded_pdf" ? "PAPER" : item.sourceType === "experiment_record" ? "EXPERIMENT" : item.sourceType === "research_finding" ? "FINDING" : "RESEARCH RECORD";
+      meta.textContent = `${sourceType} · SOURCE ${item.sourceId} · ${item.version ? `V${item.version} · ` : ""}${item.page ? `PAGE ${item.page} · ` : ""}SCORE ${Number(item.score).toFixed(3)}`;
       card.append(title, meta);
+      if (item.snippet) {
+        const excerpt = document.createElement("p");
+        excerpt.textContent = item.snippet + (item.snippet.length >= 280 ? "…" : "");
+        card.append(excerpt);
+      }
       if (item.sourceKey) {
         const line = document.createElement("p");
         line.textContent = "Original PDF available in this server's configured local storage.";
