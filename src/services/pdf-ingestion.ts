@@ -6,6 +6,7 @@ import { env } from "../config/env";
 import type { ResearchDocumentInput } from "./moss";
 
 const MAX_PDF_PAGES = 200;
+const MAX_PDF_CHUNKS = 500;
 const MAX_CHUNK_CHARS = 2_200;
 const CHUNK_OVERLAP_CHARS = 250;
 
@@ -18,7 +19,7 @@ export interface PreparedPdf {
   documents: ResearchDocumentInput[];
 }
 
-function splitPageIntoChunks(text: string): string[] {
+export function splitPageIntoChunks(text: string): string[] {
   const normalized = text.replace(/\r/g, "").replace(/[\t ]+\n/g, "\n").trim();
   if (!normalized) return [];
 
@@ -88,6 +89,10 @@ export async function preparePdf(
           }
         });
       });
+    }
+
+    if (documents.length > MAX_PDF_CHUNKS) {
+      throw new Error(`PDF produced more than ${MAX_PDF_CHUNKS} chunks; split the source into smaller files.`);
     }
 
     if (documents.length === 0) {
