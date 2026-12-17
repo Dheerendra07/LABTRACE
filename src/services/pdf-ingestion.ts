@@ -118,7 +118,7 @@ export async function preparePdf(
 }
 
 function sourcePath(sourceKey: string): string {
-  if (!/^[0-9a-f-]{36}$/i.test(sourceKey)) throw new Error("Invalid source identifier.");
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sourceKey)) throw new Error("Invalid source identifier.");
   return resolve(env.UPLOAD_DIR, `${sourceKey}.pdf`);
 }
 
