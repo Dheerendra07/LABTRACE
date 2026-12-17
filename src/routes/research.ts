@@ -4,7 +4,7 @@ import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
-import { databaseConfigured } from "../db/pool";
+import { checkDatabase, databaseConfigured } from "../db/pool";
 import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
@@ -110,14 +110,16 @@ function handleError(res: Response, error: unknown): void {
   });
 }
 
-researchRouter.get("/status", (_req, res) => {
+researchRouter.get("/status", async (_req, res) => {
+  const databaseConnected = await checkDatabase();
   res.json({
     service: "labtrace-research",
     mossConfigured: hasMossCredentials(),
     indexName: env.MOSS_INDEX_NAME,
     model: env.MOSS_MODEL,
     bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32),
-    databaseConfigured
+    databaseConfigured,
+    databaseConnected
   });
 });
 
