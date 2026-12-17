@@ -15,10 +15,11 @@ jobs:
       MOSS_SMOKE_INDEX_NAME: labtrace-smoke-test
       MOSS_MODEL: moss/fastlane-1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
+          package-manager-cache: false
       - run: npm install
       - name: Verify Moss indexing, retrieval and inference
         run: npm run moss:smoke-test
