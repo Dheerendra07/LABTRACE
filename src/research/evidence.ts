@@ -5,6 +5,8 @@ export interface CitationReference {
   sourceId: string;
   title: string;
   page?: string;
+  sourceKey?: string;
+  downloadPath?: string;
   score: number;
 }
 
@@ -14,6 +16,10 @@ export function buildCitationReferences(documents: RetrievedDocument[]): Citatio
     sourceId: document.id,
     title: document.metadata?.title ?? document.id,
     page: document.metadata?.page,
+    sourceKey: document.metadata?.source_key,
+    downloadPath: document.metadata?.source_key
+      ? `/api/v1/research/source/${document.metadata.source_key}`
+      : undefined,
     score: document.score
   }));
 }
