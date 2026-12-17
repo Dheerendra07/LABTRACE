@@ -9,6 +9,8 @@ Copy `.env.example` to `.env` and fill in:
 - `MOSS_PROJECT_ID`
 - `MOSS_PROJECT_KEY`
 - `LABTRACE_ADMIN_TOKEN` — use a long random value (minimum 32 characters)
+- `POSTGRES_PASSWORD` — use a separate strong random database password
+- `DATABASE_URL` is set by Docker Compose to the internal PostgreSQL service
 
 Do not commit the real `.env`. Do not paste these values into issues, chat or frontend code.
 
@@ -25,13 +27,13 @@ Open the researcher console at http://localhost:4000/console/ and the API health
 docker compose down
 ```
 
-The named `labtrace_uploads` volume preserves the uploaded originals across container recreation. Removing the volume deletes those local originals:
+The named `labtrace_db` volume preserves PostgreSQL research metadata and the named `labtrace_uploads` volume preserves uploaded originals across container recreation. Removing the volume deletes those local originals:
 ```bash
 docker compose down -v
 ```
 
-## Important deployment limitations
-- This compose file runs only the current API and researcher console. PostgreSQL and Redis are not wired into runtime services yet.
+## Database
+Docker Compose starts PostgreSQL with the pgvector extension. The container applies ordered SQL migrations before starting the API. The default workspace is created by migration. The current prototype uses one configured default workspace and a shared bootstrap token; it is not yet multi-user RBAC.
 - The bootstrap bearer token is intended for a single-user/local prototype. Do not expose this setup to the public internet or multi-user research teams.
 - Local volume storage is not a backup or encrypted object-storage service.
 - For a public deployment, add proper user authentication, workspace-level authorization, encrypted persistent object storage, backups, secrets management, request quotas and a security review first.
