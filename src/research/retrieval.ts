@@ -31,6 +31,7 @@ export function reciprocalRankFuse(
         current.sources.add(list.name);
         current.document = {
           ...current.document,
+          ...(list.name === "postgres_full_text" ? { text: document.text } : {}),
           metadata: {
             ...(current.document.metadata ?? {}),
             ...(document.metadata ?? {})
