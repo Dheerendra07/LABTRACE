@@ -16,7 +16,7 @@ The bootstrap token is for a single-user/local prototype only. It is not a subst
 - `POST /research/documents` — upsert prepared text chunks.
 - `POST /research/index/pdf` — multipart PDF upload and create index.
 - `POST /research/documents/pdf` — multipart PDF upload and add chunks to the existing Moss index. Optional `documentId` form field creates the next immutable version of an existing logical document.
-- `POST /research/query` — combines Moss hybrid retrieval and PostgreSQL full-text retrieval (PDF chunks, experiments, findings and research graph entities) with RRF, verifies provenance, then generates an answer. Returns `retrievalSources` to identify the retrieval channels.
+- `POST /research/query` — combines Moss hybrid retrieval and PostgreSQL full-text retrieval (PDF chunks, experiments, findings, research graph entities and relationships) with RRF, verifies provenance, then generates an answer. Returns `retrievalSources` to identify the retrieval channels.
 - When database evidence is available but Moss inference credentials are absent, `/research/query` and `/research/query/stream` return JSON with `status: retrieval_only`; this includes verified references but no AI-generated synthesis.
 - `POST /research/query/stream` — SSE events (`meta`, `delta`, `complete`, `error`) with incremental text and final citation validation. Client disconnect aborts the model stream.
 - `GET /research/source/:sourceKey` — retrieve the original locally stored PDF.
