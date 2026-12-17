@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   createExperiment,
   createFinding,
@@ -44,6 +44,8 @@ dbDescribe("PostgreSQL research repository", () => {
     const versionId = randomUUID();
     const chunkId = randomUUID();
     const hash = "a".repeat(64);
+    const chunkText = "This synthetic passage records a retrieval experiment outcome for database integration testing.";
+    const chunkHash = createHash("sha256").update(chunkText).digest("hex");
     const prepared: PreparedPdf = {
       sourceKey,
       versionId,
@@ -53,12 +55,12 @@ dbDescribe("PostgreSQL research repository", () => {
       indexedPageCount: 1,
       documents: [{
         id: chunkId,
-        text: "This synthetic passage records a retrieval experiment outcome for database integration testing.",
+        text: chunkText,
         metadata: {
           title: "LABTRACE DB integration test",
           page: "1",
           source_sha256: hash,
-          content_sha256: "b".repeat(64)
+          content_sha256: chunkHash
         }
       }]
     };
