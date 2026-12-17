@@ -15,7 +15,7 @@ The bootstrap token is for a single-user/local prototype only. It is not a subst
 - `POST /research/index` — create the Moss index from prepared text chunks.
 - `POST /research/documents` — upsert prepared text chunks.
 - `POST /research/index/pdf` — multipart PDF upload and create index.
-- `POST /research/documents/pdf` — multipart PDF upload and add chunks to an existing index.
+- `POST /research/documents/pdf` — multipart PDF upload and add chunks to the existing Moss index. Optional `documentId` form field creates the next immutable version of an existing logical document.
 - `POST /research/query` — hybrid retrieval plus Moss answer generation as JSON.
 - `POST /research/query/stream` — SSE events (`meta`, `delta`, `complete`, `error`) with incremental text and final citation validation. Client disconnect aborts the model stream.
 - `GET /research/source/:sourceKey` — retrieve the original locally stored PDF.
@@ -23,7 +23,7 @@ The bootstrap token is for a single-user/local prototype only. It is not a subst
 PDF limits: one file per request, 15 MB, 200 pages and 500 extracted chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. PDF ingestion requires PostgreSQL migrations and Moss project credentials.
 
 ## Sources
-- `GET /research/documents` — list uploaded sources, version, SHA-256 checksum, size and indexed chunk count.
+- `GET /research/documents` — list each uploaded source version with logical document ID, version ID, version-specific source key, SHA-256 checksum, size and indexed chunk count.
 
 ## Experiments
 - `GET /research/experiments`
