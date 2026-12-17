@@ -12,6 +12,7 @@ import {
   createResearchIndex,
   generateResearchAnswer,
   retrieveResearchEvidence,
+  streamResearchAnswer,
   type ResearchDocumentInput
 } from "../services/moss";
 import {
@@ -393,5 +394,123 @@ researchRouter.post("/findings", requireAdminToken, async (req, res) => {
     res.status(201).json({ status: "created", finding: result });
   } catch (error) {
     handleError(res, error);
+  }
+});
+
+researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
+  const parsed = querySchema.safeParse(req.body);
+  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
+
+  let streamController: AbortController | undefined;
+  let clientDisconnected = false;
+
+  try {
+    const retrieval = await retrieveResearchEvidence(parsed.data.question, parsed.data.topK);
+    if (retrieval.documents.length === 0) {
+      res.json({
+        status: "insufficient_evidence",
+        answer: "I could not retrieve supporting research evidence for this question.",
+        citations: [],
+        retrievalMs: retrieval.retrievalMs
+      });
+      return;
+    }
+
+    const verifiedDocuments = await verifyRetrievedEvidence(retrieval.documents);
+    if (verifiedDocuments.length === 0) {
+      res.json({
+        status: "insufficient_evidence",
+        answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
+        citations: [],
+        retrievedEvidence: [],
+        unverifiedResultsDiscarded: retrieval.documents.length,
+        retrievalMs: retrieval.retrievalMs
+      });
+      return;
+    }
+
+    const references = buildCitationReferences(verifiedDocuments);
+    const generationStarted = performance.now();
+    const generation = await streamResearchAnswer(parsed.data.question, verifiedDocuments);
+    streamController = generation.stream.controller;
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+
+    const sendEvent = (event: string, payload: unknown): void => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    sendEvent("meta", {
+      model: generation.model,
+      retrievalMs: retrieval.retrievalMs,
+      retrievedEvidence: references,
+      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length
+    });
+
+    let streamedText = "";
+    let firstTokenMs: number | null = null;
+
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+        generation.stream.controller.abort();
+      }
+    });
+
+    for await (const event of generation.stream) {
+      if (event.type === "response.output_text.delta" && "delta" in event && typeof event.delta === "string") {
+        if (firstTokenMs === null) firstTokenMs = performance.now() - generationStarted;
+        streamedText += event.delta;
+        sendEvent("delta", { text: event.delta });
+      }
+      if (clientDisconnected) return;
+    }
+
+    if (clientDisconnected || res.destroyed) return;
+
+    const finalResponse = await generation.stream.finalResponse();
+    const finalText = finalResponse.output_text ?? streamedText;
+    const citations = extractKnownCitations(finalText, references);
+    const unknownLabels = unknownCitationLabels(finalText, references);
+    const generationMs = performance.now() - generationStarted;
+
+    sendEvent("complete", {
+      status: "completed",
+      answer: finalText,
+      citations,
+      citationValidation: {
+        unknownLabels,
+        warning: citations.length === 0
+          ? "The model did not return a recognized source label; inspect the retrieved evidence before relying on the answer."
+          : null
+      },
+      retrievedEvidence: references,
+      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
+      retrievalMs: retrieval.retrievalMs,
+      generationMs,
+      firstTokenMs,
+      model: generation.model,
+      requestId: generation.requestId ?? null,
+      usage: finalResponse.usage ?? null,
+      responseStatus: finalResponse.status
+    });
+    res.end();
+  } catch (error) {
+    if (clientDisconnected || res.destroyed) return;
+    if (!res.headersSent) {
+      handleError(res, error);
+      return;
+    }
+    const message = error instanceof Error ? error.message : "Streaming generation failed.";
+    res.write(`event: error\ndata: ${JSON.stringify({ message: "Moss streaming failed. Check provider status and server logs." })}\n\n`);
+    res.end();
+    void message;
   }
 });
