@@ -177,3 +177,34 @@ export function requireAdminToken(req: Request, res: Response, next: NextFunctio
   }
   next();
 }
+
+
+export function requireAdminOrOwnerRole(_req: Request, res: Response, next: NextFunction): void {
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal | undefined;
+  if (!principal) {
+    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue." } });
+    return;
+  }
+  if (!["owner", "admin"].includes(principal.role)) {
+    res.status(403).json({
+      error: { code: "INSUFFICIENT_ROLE", message: "Only workspace owners and admins can manage collaborators." }
+    });
+    return;
+  }
+  next();
+}
+
+export function requireOwnerRole(_req: Request, res: Response, next: NextFunction): void {
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal | undefined;
+  if (!principal) {
+    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue." } });
+    return;
+  }
+  if (principal.role !== "owner") {
+    res.status(403).json({
+      error: { code: "OWNER_ROLE_REQUIRED", message: "Only the workspace owner can change member roles." }
+    });
+    return;
+  }
+  next();
+}
