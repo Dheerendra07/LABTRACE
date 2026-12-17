@@ -222,9 +222,10 @@ dbDescribe("PostgreSQL research repository", () => {
   });
 
   it("connects graph entities within the default workspace", async () => {
+    const questionName = `Synthetic question ${randomUUID()}`;
     const question = await createResearchEntity({
       entityType: "question",
-      name: `Synthetic question ${randomUUID()}`
+      name: questionName
     });
     const method = await createResearchEntity({
       entityType: "method",
@@ -248,7 +249,7 @@ dbDescribe("PostgreSQL research repository", () => {
     expect(entityHit?.metadata.source_type).toBe("research_entity");
     const verifiedEntity = await verifyRetrievedEvidence(entityHit ? [entityHit] : []);
     expect(verifiedEntity[0]?.metadata).toMatchObject({
-      title: `Synthetic question ${question.id}`,
+      title: questionName,
       entity_type: "question",
       provenance_status: "database_verified"
     });
