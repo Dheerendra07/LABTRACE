@@ -12,19 +12,20 @@ const schema = z.object({
   LABTRACE_ADMIN_TOKEN: z.string().optional(),
   UPLOAD_DIR: z.string().min(1).default("./storage/uploads"),
   DATABASE_URL: z.string().url().optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
+  DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
+  DATABASE_POOL_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
   LABTRACE_WORKSPACE_NAME: z.string().min(1).max(160).default("LABTRACE Research Workspace"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   LABTRACE_ALLOW_BOOTSTRAP_TOKEN: z.stringbool().default(false)
 });
-
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
   console.error("Invalid environment configuration:", parsed.error.flatten().fieldErrors);
   process.exit(1);
 }
-
 export const env = parsed.data;
-
 export function hasMossCredentials(): boolean {
   return Boolean(env.MOSS_PROJECT_ID?.trim() && env.MOSS_PROJECT_KEY?.trim());
 }

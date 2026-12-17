@@ -2,14 +2,13 @@ import { Pool, type PoolClient } from "pg";
 import { env } from "../config/env";
 
 export const databaseConfigured = Boolean(env.DATABASE_URL);
-
 export const pool = env.DATABASE_URL
   ? new Pool({
       connectionString: env.DATABASE_URL,
-      max: 10,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 5_000,
-      statement_timeout: 15_000
+      max: env.DATABASE_POOL_MAX,
+      idleTimeoutMillis: env.DATABASE_POOL_IDLE_TIMEOUT_MS,
+      connectionTimeoutMillis: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
+      statement_timeout: env.DATABASE_POOL_STATEMENT_TIMEOUT_MS
     })
   : null;
 
@@ -18,7 +17,6 @@ export async function requireDatabase(): Promise<Pool> {
   await pool.query("SELECT 1");
   return pool;
 }
-
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const db = await requireDatabase();
   const client = await db.connect();
@@ -34,7 +32,6 @@ export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>)
     client.release();
   }
 }
-
 export async function checkDatabase(): Promise<boolean> {
   if (!pool) return false;
   try {
