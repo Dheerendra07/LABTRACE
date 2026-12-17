@@ -5,6 +5,9 @@ export interface CitationReference {
   sourceId: string;
   title: string;
   page?: string;
+  version?: string;
+  documentId?: string;
+  originalFileName?: string;
   sourceKey?: string;
   downloadPath?: string;
   score: number;
@@ -16,6 +19,9 @@ export function buildCitationReferences(documents: RetrievedDocument[]): Citatio
     sourceId: document.id,
     title: document.metadata?.title ?? document.id,
     page: document.metadata?.page,
+    version: document.metadata?.source_version,
+    documentId: document.metadata?.source_document_id,
+    originalFileName: document.metadata?.original_file_name,
     sourceKey: document.metadata?.source_key,
     downloadPath: document.metadata?.source_key
       ? `/api/v1/research/source/${document.metadata.source_key}`
