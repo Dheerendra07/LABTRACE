@@ -17,6 +17,13 @@ Both commands make live requests to the configured Moss project and may consume 
 - p50/p95 retrieval latency: percentiles of the SDK-reported retrieval latency.
 - Alpha comparison: keyword-only (`0`), hybrid (`0.65`) and semantic-only (`1.0`) retrieval. The Moss SDK blends intermediate values using Reciprocal Rank Fusion.
 
+## Application retrieval architecture
+The live application combines two ranked lists:
+- Moss hybrid search over the configured Moss index.
+- PostgreSQL full-text search over canonical PDF chunks, experiment records and saved findings.
+
+The two lists are merged with Reciprocal Rank Fusion (RRF), which uses rank positions instead of comparing raw scores from different systems. Every PostgreSQL candidate is checked again against its canonical row and chunk hash before generation. The standalone benchmark script currently measures Moss keyword/hybrid/semantic modes on the synthetic corpus; it does **not yet** benchmark the full Moss+PostgreSQL fusion path. A separate judged dataset is required before making quality claims about the combined retriever.
+
 ## Baseline interpretation
 The experiment is designed to show whether the hybrid configuration improves ranking on this fixed query set relative to keyword-only and semantic-only modes. Do not assume the hybrid mode must win: a valid result may show that a baseline is better for this corpus. Keep the same index, query set, top-k and project settings across comparisons.
 
