@@ -385,6 +385,7 @@ export async function listFindings(): Promise<unknown[]> {
                   'note', fe.note,
                   'documentTitle', d.title,
                   'fileName', dv.source_file_name,
+                  'version', dv.version_number,
                   'page', dc.page_start,
                   'sha256', dc.content_sha256
                 )
