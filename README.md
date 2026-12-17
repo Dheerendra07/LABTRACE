@@ -120,3 +120,11 @@ See [docs/EVALUATION.md](docs/EVALUATION.md). CI seeds only clearly labelled syn
 
 ## Research integrity
 Use openly licensed/public research material or data you are authorized to process. Synthetic experiment records must be labelled synthetic and never represented as real findings.
+
+
+## Architecture and scale planning
+
+- [Target architecture for 10M registered accounts](docs/ARCHITECTURE-AT-SCALE.md) — target workload assumptions, control/data/evidence planes, tenant isolation, ingestion and RAG pipelines, reliability, security, cost and deployment maturity.
+- [Implementation roadmap and release gates](docs/SCALING-ROADMAP.md) — verified preview baseline, current blockers and the phased delivery plan.
+
+The architecture describes a target design, not current capacity. Large-scale claims require dated load-test and recovery evidence.
