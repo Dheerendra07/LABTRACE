@@ -1,0 +1,66 @@
+# LABTRACE API reference (v0.3)
+
+Base URL: `http://localhost:4000/api/v1`
+
+All write and research-data routes require:
+`Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`
+
+The bootstrap token is for a single-user/local prototype only. It is not a substitute for per-user login or workspace-level authorization.
+
+## Status
+- `GET /research/status` — Moss configuration, index name, model, database configured flag, bootstrap auth configured flag.
+- `GET /../health` — process liveness.
+
+## Indexing and query
+- `POST /research/index` — create the Moss index from prepared text chunks.
+- `POST /research/documents` — upsert prepared text chunks.
+- `POST /research/index/pdf` — multipart PDF upload and create index.
+- `POST /research/documents/pdf` — multipart PDF upload and add chunks to an existing index.
+- `POST /research/query` — hybrid retrieval plus Moss answer generation.
+- `GET /research/source/:sourceKey` — retrieve the original locally stored PDF.
+
+PDF limits: one file per request, 15 MB, 200 pages and 500 extracted chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. PDF ingestion requires PostgreSQL migrations and Moss project credentials.
+
+## Sources
+- `GET /research/documents` — list uploaded sources, version, SHA-256 checksum, size and indexed chunk count.
+
+## Experiments
+- `GET /research/experiments`
+- `POST /research/experiments`
+
+Request:
+```json
+{
+  "title": "Retrieval model comparison",
+  "hypothesis": "Hybrid retrieval will improve exact identifier recall.",
+  "methodSummary": "Compare fixed queries against a labelled corpus.",
+  "outcomeStatus": "inconclusive",
+  "metrics": { "recallAt5": 0.7 },
+  "environment": { "index": "labtrace-research-v1" },
+  "isSynthetic": true
+}
+```
+Possible outcomes: `succeeded`, `failed`, `inconclusive`, `not_run`.
+
+## Research graph
+- `POST /research/entities`
+- `POST /research/relationships`
+- `GET /research/graph`
+
+Entity types: `question`, `hypothesis`, `method`, `dataset`, `model`, `metric`, `researcher`, `code_version`.
+
+A relationship may optionally reference an evidence chunk UUID. Workspace-scoped database constraints prevent linking across workspaces.
+
+## Findings and evidence
+- `GET /research/findings`
+- `POST /research/findings`
+
+Every finding must include at least one evidence chunk UUID. Evidence role must be `supports`, `contradicts` or `context`. Finding status must be `supported`, `contradicted`, `inconclusive` or `unknown`.
+
+A source-linked finding is traceable, but its status is still a human/researcher assessment; the API does not automatically prove scientific truth.
+
+## Data and limits
+- PostgreSQL stores source metadata, versions, extracted chunks, experiments, graph entities, findings and audit events.
+- Moss stores the retrieval index and embeddings according to its provider-side storage model.
+- Original PDF files are currently stored in a local Docker volume / local upload directory.
+- OCR, encrypted object storage, multi-user authentication and workspace role management are future milestones.
