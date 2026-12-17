@@ -5,7 +5,7 @@ import { reciprocalRankFuse } from "./retrieval";
 const mossDocs: RetrievedDocument[] = [
   {
     id: "paper-v1-chunk",
-    text: "Version one evidence.",
+    text: "Potentially stale Moss copy of a source passage.",
     score: 0.99,
     metadata: { title: "Unverified provider title", source_version: "1" }
   },
@@ -44,6 +44,7 @@ describe("reciprocal rank fusion", () => {
     ], 5);
 
     expect(fused[0]?.id).toBe("paper-v1-chunk");
+    expect(fused[0]?.text).toBe("Version one evidence.");
     expect(fused[0]?.score).toBeCloseTo(2 / 61, 6);
     expect(fused[0]?.metadata).toMatchObject({
       title: "Canonical research paper",
