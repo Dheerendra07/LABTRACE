@@ -3,10 +3,13 @@ import cors from "cors";
 import helmet from "helmet";
 import { resolve } from "node:path";
 import { env } from "./config/env";
+import { apiRateLimiter } from "./middleware/rate-limit";
 import { healthRouter } from "./routes/health";
 import { researchRouter } from "./routes/research";
 
 export const app = express();
+
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
 
 app.disable("x-powered-by");
 app.use(helmet());
@@ -29,7 +32,7 @@ app.use("/console", express.static(resolve(process.cwd(), "public"), {
 }));
 
 app.use("/health", healthRouter);
-app.use("/api/v1/research", researchRouter);
+app.use("/api/v1/research", apiRateLimiter, researchRouter);
 
 app.use((_req, res) => {
   res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
