@@ -2,6 +2,7 @@
   "use strict";
   let accessToken = "";
   let selectedFile = null;
+  let lastRetrievedEvidence = [];
   let toastTimer;
 
   const $ = (id) => document.getElementById(id);
@@ -186,7 +187,9 @@
       if (result.citationValidation?.unknownLabels?.length) messages.push(`Unknown citation labels: ${result.citationValidation.unknownLabels.join(", ")}`);
       warning.textContent = messages.join(" ");
       warning.classList.toggle("hidden", messages.length === 0);
-      renderEvidence(result.retrievedEvidence || result.citations || []);
+      lastRetrievedEvidence = result.retrievedEvidence || [];
+      $("saveAnswerFinding").disabled = !accessToken || !lastRetrievedEvidence.some((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId));
+      renderEvidence(lastRetrievedEvidence.length ? lastRetrievedEvidence : result.citations || []);
       $("answerPanel").classList.remove("hidden");
       $("answerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
@@ -297,6 +300,18 @@
         return;
       }
       const nodes = new Map(data.nodes.map((node) => [node.id, node]));
+      const fillEntitySelect = (selectId) => {
+        const select = $(selectId);
+        select.replaceChildren();
+        for (const node of data.nodes) {
+          const option = document.createElement("option");
+          option.value = node.id;
+          option.textContent = `${node.name} · ${node.type}`;
+          select.append(option);
+        }
+      };
+      fillEntitySelect("relationSource");
+      fillEntitySelect("relationTarget");
       for (const node of data.nodes) {
         const card = document.createElement("article");
         card.className = "record-card";
@@ -322,14 +337,117 @@
     }
   }
 
+
+  async function loadFindings() {
+    const host = $("findingsList");
+    host.replaceChildren();
+    try {
+      const data = await api("/api/v1/research/findings");
+      if (!data.findings.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-library";
+        empty.textContent = "No findings saved yet. Ask a research question and save an answer with its retrieved evidence.";
+        host.append(empty);
+        return;
+      }
+      for (const finding of data.findings) {
+        const card = document.createElement("article");
+        card.className = "record-card";
+        const title = document.createElement("strong");
+        title.textContent = finding.statement;
+        const status = document.createElement("span");
+        status.className = `outcome-pill outcome-${finding.status}`;
+        status.textContent = finding.status.toUpperCase();
+        const source = document.createElement("small");
+        source.textContent = `${finding.sourceKind.toUpperCase()} · ${new Date(finding.createdAt).toLocaleString()}`;
+        card.append(title, status, source);
+        for (const evidence of finding.evidence || []) {
+          const line = document.createElement("p");
+          line.textContent = `${evidence.role.toUpperCase()} — ${evidence.documentTitle || "Source"} · ${evidence.fileName || ""} ${evidence.page ? `· page ${evidence.page}` : ""} · chunk ${evidence.chunkId}`;
+          card.append(line);
+        }
+        host.append(card);
+      }
+    } catch (error) {
+      const empty = document.createElement("div");
+      empty.className = "empty-library";
+      empty.textContent = error.message;
+      host.append(empty);
+      toast(error.message);
+    }
+  }
+
+  $("saveAnswerFinding").addEventListener("click", async () => {
+    const statement = $("answerText").textContent.trim();
+    const evidence = lastRetrievedEvidence
+      .filter((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId))
+      .map((item) => ({ chunkId: item.sourceId, evidenceRole: "context" }));
+    if (statement.length < 10 || evidence.length === 0) {
+      toast("This answer does not have database-linked PDF evidence to save.");
+      return;
+    }
+    const button = $("saveAnswerFinding");
+    setBusy(button, true, "Saving finding…");
+    try {
+      await api("/api/v1/research/findings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          statement,
+          status: $("answerFindingStatus").value,
+          sourceKind: "system_synthesis",
+          evidence
+        })
+      });
+      toast("Finding saved with source context.");
+      setView("findings");
+    } catch (error) { toast(error.message); }
+    finally { setBusy(button, false, ""); }
+  });
+
+  $("saveRelationship").addEventListener("click", async () => {
+    const sourceEntityId = $("relationSource").value;
+    const targetEntityId = $("relationTarget").value;
+    const relationType = $("relationType").value.trim();
+    if (!sourceEntityId || !targetEntityId || sourceEntityId === targetEntityId || relationType.length < 2) {
+      toast("Choose two different entities and a relationship type.");
+      return;
+    }
+    const evidenceChunkId = $("relationEvidence").value.trim();
+    if (evidenceChunkId && !/^[0-9a-f-]{36}$/i.test(evidenceChunkId)) {
+      toast("Evidence chunk ID must be a UUID.");
+      return;
+    }
+    const button = $("saveRelationship");
+    setBusy(button, true, "Saving relationship…");
+    try {
+      await api("/api/v1/research/relationships", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceEntityId,
+          targetEntityId,
+          relationType,
+          evidenceChunkId: evidenceChunkId || undefined
+        })
+      });
+      $("relationType").value = "";
+      $("relationEvidence").value = "";
+      toast("Research relationship saved.");
+      await loadGraph();
+    } catch (error) { toast(error.message); }
+    finally { setBusy(button, false, ""); }
+  });
+
   function setView(view) {
-    const views = ["research", "sources", "experiments", "graph"];
+    const views = ["research", "sources", "experiments", "graph", "findings"];
     for (const name of views) $(name + "View").classList.toggle("hidden", name !== view);
     const labels = {
       research: "Research desk",
       sources: "Source library",
       experiments: "Experiment memory",
-      graph: "Research graph"
+      graph: "Research graph",
+      findings: "Evidence findings"
     };
     $("topContext").textContent = labels[view] || labels.research;
     document.querySelectorAll(".nav-item").forEach((item) =>
@@ -338,6 +456,7 @@
     if (view === "sources") void loadSources();
     if (view === "experiments") void loadExperiments();
     if (view === "graph") void loadGraph();
+    if (view === "findings") void loadFindings();
   }
   document.querySelectorAll(".nav-item").forEach((item) =>
     item.addEventListener("click", () => setView(item.dataset.view))
@@ -345,6 +464,7 @@
   $("refreshSources").addEventListener("click", () => void loadSources());
   $("refreshExperiments").addEventListener("click", () => void loadExperiments());
   $("refreshGraph").addEventListener("click", () => void loadGraph());
+  $("refreshFindings").addEventListener("click", () => void loadFindings());
 
   $("saveExperiment").addEventListener("click", async () => {
     const title = $("experimentTitle").value.trim();
