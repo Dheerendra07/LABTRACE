@@ -242,5 +242,15 @@ dbDescribe("PostgreSQL research repository", () => {
     const graph = await getResearchGraph();
     expect(graph.nodes.some((node) => (node as { id: string }).id === question.id)).toBe(true);
     expect(graph.edges.some((edge) => (edge as { sourceEntityId: string }).sourceEntityId === question.id)).toBe(true);
+
+    const entitySearch = await retrieveDatabaseEvidence("Synthetic question", 10);
+    const entityHit = entitySearch.find((item) => item.id === question.id);
+    expect(entityHit?.metadata.source_type).toBe("research_entity");
+    const verifiedEntity = await verifyRetrievedEvidence(entityHit ? [entityHit] : []);
+    expect(verifiedEntity[0]?.metadata).toMatchObject({
+      title: `Synthetic question ${question.id}`,
+      entity_type: "question",
+      provenance_status: "database_verified"
+    });
   });
 });
