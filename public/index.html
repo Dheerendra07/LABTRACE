@@ -33,7 +33,7 @@
         <div class="crumb">RESEARCH WORKSPACE <span>/</span> <b id="topContext">Research desk</b></div>
         <div class="top-actions">
           <span class="status-pill" id="apiStatus"><i></i> Checking API</span>
-          <button class="icon-button" id="settingsButton" aria-label="Open access settings">⚙</button>
+          <button class="icon-button" id="settingsButton" aria-label="Open account access">⚙</button>
         </div>
       </header>
 
@@ -42,13 +42,13 @@
           <div class="eyebrow"><span class="eyebrow-line"></span> AI / ML RESEARCH MEMORY</div>
           <h1>Keep the evidence.<br><em>Continue the research.</em></h1>
           <p class="hero-copy">Search across research records, recover previous findings, and inspect the sources behind every answer.</p>
-          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>TOKEN-RESTRICTED PROTOTYPE · API STATUS</span></div>
+          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>WORKSPACE SESSION · SOURCE TRACEABILITY</span></div>
         </div>
 
         <div class="status-grid">
           <article class="mini-stat"><span>INFERENCE PROVIDER</span><strong id="providerValue">Moss</strong><small id="providerDetail">Connection not checked</small></article>
           <article class="mini-stat"><span>RETRIEVAL INDEX</span><strong id="indexValue">—</strong><small>Configured server index</small></article>
-          <article class="mini-stat"><span>ACCESS CONTROL</span><strong id="accessValue">Token required</strong><small>Token stays in this tab's memory</small></article>
+          <article class="mini-stat"><span>ACCESS CONTROL</span><strong id="accessValue">Sign-in required</strong><small>HttpOnly session · 7-day expiry</small></article>
           <article class="mini-stat"><span>DATABASE</span><strong id="databaseValue">Checking</strong><small id="databaseDetail">Connection not checked</small></article>
         </div>
 
@@ -168,9 +168,9 @@
         <label class="field-label" for="displayNameInput">DISPLAY NAME</label>
         <input id="displayNameInput" type="text" maxlength="100" autocomplete="name" placeholder="Research workspace owner">
       </div>
-      <label class="field-label" for="emailInput">EMAIL</label>
+      <label class="field-label" id="emailLabel" for="emailInput">EMAIL</label>
       <input id="emailInput" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
-      <label class="field-label" for="passwordInput">PASSWORD</label>
+      <label class="field-label" id="passwordLabel" for="passwordInput">PASSWORD</label>
       <input id="passwordInput" type="password" maxlength="128" autocomplete="current-password" placeholder="At least 12 characters">
       <div class="dialog-actions">
         <button class="secondary-button hidden" id="logoutButton" type="button">Sign out</button>
