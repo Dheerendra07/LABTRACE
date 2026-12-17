@@ -1,6 +1,8 @@
 (() => {
   "use strict";
-  let accessToken = "";
+  let authenticated = false;
+  let currentUser = null;
+  let authStatus = { bootstrapRequired: true };
   let selectedFile = null;
   let lastRetrievedEvidence = [];
   let toastTimer;
@@ -123,7 +125,7 @@
         download.addEventListener("click", async () => {
           try {
             const response = await fetch(item.downloadPath, {
-              headers: { Authorization: `Bearer ${accessToken}` }
+              credentials: "same-origin"
             });
             if (!response.ok) throw new Error("Original source could not be retrieved.");
             const blobUrl = URL.createObjectURL(await response.blob());
@@ -252,7 +254,7 @@
   $("dropZone").addEventListener("drop", (event) => chooseFile(event.dataTransfer?.files?.[0]));
 
   $("uploadButton").addEventListener("click", async () => {
-    if (!accessToken) { toast("Add the server token in settings first."); return; }
+    if (!authenticated) { toast("Sign in to your research workspace first."); return; }
     if (!selectedFile) { toast("Choose a PDF first."); return; }
     const button = $("uploadButton");
     setBusy(button, true, "Processing PDF…");
@@ -281,12 +283,12 @@
       toast(error.message);
     } finally {
       setBusy(button, false, "");
-      button.disabled = !selectedFile || !accessToken;
+      button.disabled = !selectedFile || !authenticated;
     }
   });
 
   $("askButton").addEventListener("click", async () => {
-    if (!accessToken) { toast("Add the server token in settings first."); return; }
+    if (!authenticated) { toast("Sign in to your research workspace first."); return; }
     const question = $("questionInput").value.trim();
     if (question.length < 5) { toast("Enter a research question first."); return; }
     const button = $("askButton");
@@ -309,7 +311,7 @@
       warning.textContent = messages.join(" ");
       warning.classList.toggle("hidden", messages.length === 0);
       lastRetrievedEvidence = result.retrievedEvidence || [];
-      $("saveAnswerFinding").disabled = result.status === "retrieval_only" || !accessToken || !lastRetrievedEvidence.some((item) => item.sourceKey && /^[0-9a-f-]{36}$/i.test(item.sourceId));
+      $("saveAnswerFinding").disabled = result.status === "retrieval_only" || !authenticated || !lastRetrievedEvidence.some((item) => item.sourceKey && /^[0-9a-f-]{36}$/i.test(item.sourceId));
       renderEvidence(lastRetrievedEvidence.length ? lastRetrievedEvidence : result.citations || []);
       $("answerPanel").classList.remove("hidden");
     };
@@ -318,9 +320,10 @@
       const response = await fetch("/api/v1/research/query/stream", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          ...(readCookie("labtrace_csrf") ? { "X-Labtrace-CSRF": readCookie("labtrace_csrf") } : {})
         },
+        credentials: "same-origin",
         body: JSON.stringify({ question, topK: 6 })
       });
       const contentType = response.headers.get("content-type") || "";
@@ -424,7 +427,7 @@
         open.addEventListener("click", async () => {
           try {
             const response = await fetch(`/api/v1/research/source/${source.sourceKey}`, {
-              headers: { Authorization: `Bearer ${accessToken}` }
+              credentials: "same-origin"
             });
             if (!response.ok) throw new Error("Source PDF could not be loaded.");
             const url = URL.createObjectURL(await response.blob());
