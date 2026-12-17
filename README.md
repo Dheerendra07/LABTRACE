@@ -3,7 +3,7 @@
 
 LABTRACE turns research papers, experiment records, datasets and lab notes into a traceable research workspace. It preserves uncertainty and lets researchers inspect the sources behind generated answers.
 
-> Current status: API foundation and protected Moss indexing/query vertical slice are in the repository. A live Moss request still requires server-side credentials and must be smoke-tested in the deployment environment.
+> Current status: protected PDF ingestion, versioned source records, Moss hybrid retrieval/inference, citation provenance checks, research-memory APIs and the researcher console are implemented. Live Moss validation still requires server-side credentials and an executed smoke test.
 
 ## Core principles
 - Evidence before fluency: factual answers must use retrieved source passages.
@@ -16,7 +16,7 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 ## Stack
 - Node.js + TypeScript + Express
 - Moss JavaScript SDK: `@moss-js/moss` (MossClient retrieval + MossInference)
-- PostgreSQL + pgvector (relational research records planned)
+- PostgreSQL + pgvector (relational research memory; Moss currently manages the retrieval index and embeddings)
 - Redis + BullMQ (asynchronous ingestion planned)
 - Object storage for original research sources (planned)
 
@@ -97,7 +97,7 @@ The response includes the generated answer, recognized citation labels, retrieve
 ## Important limitations
 - These endpoints use a temporary server-to-server bootstrap token, not end-user authentication. Do not expose this API directly to untrusted users; add proper sessions and workspace authorization before public deployment.
 - Moss indexing and inference require configured project credentials and may consume account quota.
-- PDF text extraction and page-aware Moss indexing are implemented. Source originals are stored on the server's local filesystem in this prototype; persistent encrypted object storage and immutable database-backed document versions are still future milestones.
+- PDF text extraction, page-aware Moss indexing and immutable database-backed document versions are implemented. Source originals remain in local server storage in this prototype; encrypted object storage and backup/retention controls are future milestones.
 - A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
 - The project has not yet completed live integration testing, a reproducible benchmark or production security review.
 
