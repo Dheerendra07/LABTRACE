@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { app } from "./app";
+import { env } from "./config/env";
 
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const server = app.listen(0);
@@ -52,10 +53,15 @@ describe("LABTRACE API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: "What does the research say?" })
       });
-      expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({
-        error: { code: "ADMIN_TOKEN_NOT_CONFIGURED" }
-      });
+      if (env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32) {
+        expect(response.status).toBe(401);
+        expect(await response.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+      } else {
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+          error: { code: "ADMIN_TOKEN_NOT_CONFIGURED" }
+        });
+      }
     });
   });
 
