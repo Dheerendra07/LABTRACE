@@ -407,6 +407,184 @@ export async function listFindings(): Promise<unknown[]> {
 }
 
 
+export interface DatabaseEvidence {
+  id: string;
+  text: string;
+  score: number;
+  metadata: Record<string, string>;
+}
+
+interface ExperimentEvidenceRow {
+  id: string;
+  title: string;
+  hypothesis: string | null;
+  method_summary: string | null;
+  outcome_status: string;
+  metrics: Record<string, unknown>;
+  environment: Record<string, unknown>;
+  is_synthetic: boolean;
+}
+
+interface FindingEvidenceRow {
+  id: string;
+  statement: string;
+  status: string;
+  source_kind: string;
+}
+
+function buildExperimentEvidenceText(row: ExperimentEvidenceRow): string {
+  return [
+    "Research experiment record",
+    `Title: ${row.title}`,
+    `Hypothesis: ${row.hypothesis ?? "Not recorded"}`,
+    `Method: ${row.method_summary ?? "Not recorded"}`,
+    `Outcome: ${row.outcome_status}`,
+    `Metrics: ${JSON.stringify(row.metrics ?? {})}`,
+    `Environment: ${JSON.stringify(row.environment ?? {})}`,
+    `Synthetic: ${row.is_synthetic ? "yes" : "no"}`
+  ].join("\n");
+}
+
+function buildFindingEvidenceText(row: FindingEvidenceRow): string {
+  return [
+    "Saved research finding",
+    `Statement: ${row.statement}`,
+    `Researcher-assessed status: ${row.status}`,
+    `Source kind: ${row.source_kind}`
+  ].join("\n");
+}
+
+/**
+ * Search the canonical PostgreSQL research memory in parallel with Moss.
+ * This keeps recorded experiments/findings queryable even if they were not
+ * manually copied into the Moss document index.
+ */
+export async function retrieveDatabaseEvidence(
+  query: string,
+  topK = 6
+): Promise<DatabaseEvidence[]> {
+  if (!databaseConfigured || !query.trim()) return [];
+  const db = await requireDatabase();
+  const workspace = await db.query<{ id: string }>(
+    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
+  );
+  const workspaceId = workspace.rows[0]?.id;
+  if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
+
+  const [documents, experiments, findings] = await Promise.all([
+    db.query<{
+      id: string;
+      content: string;
+      title: string;
+      file_name: string;
+      storage_key: string;
+      document_sha256: string;
+      version_number: number;
+      page_start: number | null;
+      content_sha256: string;
+      score: number;
+    }>(
+      `SELECT dc.id, dc.content, d.title, dv.source_file_name AS file_name,
+              dv.storage_key, dv.sha256 AS document_sha256,
+              dv.version_number, dc.page_start, dc.content_sha256,
+              ts_rank_cd(
+                to_tsvector('english', dc.content),
+                websearch_to_tsquery('english', $1)
+              ) AS score
+       FROM document_chunks dc
+       JOIN document_versions dv
+         ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
+       JOIN documents d
+         ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+       WHERE dc.workspace_id = $2
+         AND to_tsvector('english', dc.content) @@ websearch_to_tsquery('english', $1)
+       ORDER BY score DESC, dc.created_at DESC
+       LIMIT $3`,
+      [query, workspaceId, topK]
+    ),
+    db.query<ExperimentEvidenceRow & { score: number }>(
+      `SELECT e.id, e.title, e.hypothesis, e.method_summary, e.outcome_status,
+              e.metrics, e.environment, e.is_synthetic,
+              ts_rank_cd(
+                to_tsvector('english', concat_ws(' ', e.title, e.hypothesis,
+                  e.method_summary, e.outcome_status, e.metrics::text, e.environment::text)),
+                websearch_to_tsquery('english', $1)
+              ) AS score
+       FROM experiments e
+       WHERE e.workspace_id = $2
+         AND to_tsvector('english', concat_ws(' ', e.title, e.hypothesis,
+           e.method_summary, e.outcome_status, e.metrics::text, e.environment::text))
+           @@ websearch_to_tsquery('english', $1)
+       ORDER BY score DESC, e.created_at DESC
+       LIMIT $3`,
+      [query, workspaceId, topK]
+    ),
+    db.query<FindingEvidenceRow & { score: number }>(
+      `SELECT f.id, f.statement, f.status, f.source_kind,
+              ts_rank_cd(
+                to_tsvector('english', concat_ws(' ', f.statement, f.status, f.source_kind)),
+                websearch_to_tsquery('english', $1)
+              ) AS score
+       FROM findings f
+       WHERE f.workspace_id = $2
+         AND to_tsvector('english', concat_ws(' ', f.statement, f.status, f.source_kind))
+             @@ websearch_to_tsquery('english', $1)
+       ORDER BY score DESC, f.created_at DESC
+       LIMIT $3`,
+      [query, workspaceId, topK]
+    )
+  ]);
+
+  const results: DatabaseEvidence[] = [];
+  for (const row of documents.rows) {
+    results.push({
+      id: row.id,
+      text: row.content,
+      score: Number(row.score),
+      metadata: {
+        source_type: "uploaded_pdf",
+        title: row.title,
+        page: row.page_start === null ? "" : String(row.page_start),
+        source_key: row.storage_key.slice(0, -4),
+        original_file_name: row.file_name,
+        source_sha256: row.document_sha256,
+        source_version: String(row.version_number),
+        content_sha256: row.content_sha256
+      }
+    });
+  }
+
+  for (const row of experiments.rows) {
+    results.push({
+      id: row.id,
+      text: buildExperimentEvidenceText(row),
+      score: Number(row.score),
+      metadata: {
+        source_type: "experiment_record",
+        title: row.title,
+        outcome_status: row.outcome_status,
+        is_synthetic: String(row.is_synthetic)
+      }
+    });
+  }
+
+  for (const row of findings.rows) {
+    results.push({
+      id: row.id,
+      text: buildFindingEvidenceText(row),
+      score: Number(row.score),
+      metadata: {
+        source_type: "research_finding",
+        title: "Saved research finding",
+        finding_status: row.status,
+        source_kind: row.source_kind
+      }
+    });
+  }
+
+  return results;
+}
+
 export async function verifyRetrievedEvidence<T extends {
   id: string;
   text: string;
