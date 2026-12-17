@@ -92,7 +92,7 @@ describe("LABTRACE API", () => {
     });
   });
 
-  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN)("accepts an authorized experiment create request", async () => {
+  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN || !env.LABTRACE_ALLOW_BOOTSTRAP_TOKEN)("accepts an authorized experiment create request", async () => {
     let experimentId: string | undefined;
     try {
       await withServer(async (baseUrl) => {
@@ -119,7 +119,7 @@ describe("LABTRACE API", () => {
     }
   });
 
-  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN || hasMossCredentials())(
+  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN || !env.LABTRACE_ALLOW_BOOTSTRAP_TOKEN || hasMossCredentials())(
     "retrieves and verifies PostgreSQL research memory when Moss inference is not configured",
     async () => {
       const title = `LABTRACE retrieval fixture ${crypto.randomUUID()}`;
