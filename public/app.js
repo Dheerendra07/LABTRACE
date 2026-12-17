@@ -151,11 +151,19 @@
       const body = new FormData();
       body.append("file", selectedFile);
       const mode = $("uploadMode").value;
+      const existingDocumentId = $("existingDocumentId").value.trim();
+      if (existingDocumentId && !/^[0-9a-f-]{36}$/i.test(existingDocumentId)) {
+        throw new Error("Document ID must be a valid UUID. Choose the paper from Source Library.");
+      }
+      if (existingDocumentId && mode === "create") {
+        throw new Error("Choose “Add to the existing index” when creating another version of a paper.");
+      }
+      if (existingDocumentId) body.append("documentId", existingDocumentId);
       const result = await api(mode === "create" ? "/api/v1/research/index/pdf" : "/api/v1/research/documents/pdf", {
         method: "POST", body
       });
       $("uploadResult").textContent =
-        `Indexed ${result.source.chunksIndexed} page-aware chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. Source ID: ${result.source.id}. SHA-256: ${result.source.sha256}.`;
+        `Indexed ${result.source.chunksIndexed} chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. Document ID: ${result.source.id} · Version: v${result.source.version}. Source key: ${result.source.sourceKey}. SHA-256: ${result.source.sha256}.`;
       toast("Research PDF indexed successfully.");
     } catch (error) {
       $("uploadResult").textContent = `Processing failed: ${error.message}`;
@@ -302,7 +310,7 @@
         open.textContent = "Open original PDF";
         open.addEventListener("click", async () => {
           try {
-            const response = await fetch(`/api/v1/research/source/${source.id}`, {
+            const response = await fetch(`/api/v1/research/source/${source.sourceKey}`, {
               headers: { Authorization: `Bearer ${accessToken}` }
             });
             if (!response.ok) throw new Error("Source PDF could not be loaded.");
@@ -312,7 +320,19 @@
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
           } catch (error) { toast(error.message); }
         });
-        card.append(title, meta, checksum, open);
+        const documentId = document.createElement("small");
+        documentId.textContent = `DOCUMENT ID ${source.id} · VERSION ID ${source.versionId}`;
+        const nextVersion = document.createElement("button");
+        nextVersion.className = "text-button";
+        nextVersion.textContent = "Use as next version";
+        nextVersion.addEventListener("click", () => {
+          $("existingDocumentId").value = source.id;
+          $("uploadMode").value = "add";
+          setView("research");
+          $("existingDocumentId").focus();
+          toast(`Next upload will be saved as a new version of ${source.title}.`);
+        });
+        card.append(title, meta, documentId, checksum, open, nextVersion);
         host.append(card);
       }
     } catch (error) {
