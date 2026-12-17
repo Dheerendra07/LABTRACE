@@ -132,17 +132,15 @@ export async function deletePdfSource(
       [persisted.versionId, persisted.documentId, workspaceId]
     );
 
-    if (persisted.versionNumber === 1) {
-      await client.query(
-        \`DELETE FROM documents d
-         WHERE d.id = $1 AND d.workspace_id = $2
-           AND NOT EXISTS (
-             SELECT 1 FROM document_versions dv
-             WHERE dv.document_id = d.id AND dv.workspace_id = d.workspace_id
-           )\`,
-        [persisted.documentId, workspaceId]
-      );
-    }
+    await client.query(
+      `DELETE FROM documents d
+       WHERE d.id = $1 AND d.workspace_id = $2
+         AND NOT EXISTS (
+           SELECT 1 FROM document_versions dv
+           WHERE dv.document_id = d.id AND dv.workspace_id = d.workspace_id
+         )`,
+      [persisted.documentId, workspaceId]
+    );
 
     await client.query(
       \`INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
