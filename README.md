@@ -109,7 +109,7 @@ The response includes the generated answer, recognized citation labels, retrieve
 After database migrations, run `npm run seed:db-demo` to add clearly labelled synthetic experiment outcomes (including failed and inconclusive) and a small research graph. This does not call Moss. To create the synthetic retrieval index, separately run `npm run seed:demo` (this calls Moss and may consume account quota).
 
 ## Retrieval benchmark
-See [docs/EVALUATION.md](docs/EVALUATION.md). The demo corpus is synthetic; benchmark scripts run only when explicitly invoked and may consume Moss quota.
+See [docs/EVALUATION.md](docs/EVALUATION.md). CI seeds only clearly labelled synthetic records and executes the PostgreSQL RAG benchmark on its ephemeral test database; it does not call Moss. The demo corpus is synthetic; benchmark scripts run only when explicitly invoked and may consume Moss quota.
 
 ## Tests
 - `npm run build`
