@@ -20,3 +20,9 @@ jobs:
       - run: npm install
       - run: npm run build
       - run: npm test
+      - name: Check browser JavaScript syntax
+        run: node --check public/app.js
+      - name: Summarize dependency advisories
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e "const a=require('./npm-audit.json'); for (const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(JSON.stringify({package:name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,advisories:(v.via||[]).filter(x=>typeof x==='object').map(x=>({title:x.title,url:x.url}))})); console.log('Totals:', JSON.stringify(a.metadata?.vulnerabilities||{}));"
