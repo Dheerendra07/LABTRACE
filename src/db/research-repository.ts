@@ -593,10 +593,14 @@ export async function verifyRetrievedEvidence<T extends {
 }>(documents: T[]): Promise<T[]> {
   const synthetic = documents.filter((item) => item.metadata?.is_synthetic === "true");
   if (!documents.length) return [];
-  if (documents.some((item) => item.metadata?.source_type === "uploaded_pdf") && !databaseConfigured) {
-    throw new Error("DATABASE_URL is required to verify uploaded research source provenance.");
+  if (!databaseConfigured) {
+    if (documents.some((item) => item.metadata?.source_type === "uploaded_pdf" ||
+      item.metadata?.source_type === "experiment_record" ||
+      item.metadata?.source_type === "research_finding")) {
+      throw new Error("DATABASE_URL is required to verify research memory provenance.");
+    }
+    return synthetic;
   }
-  if (!databaseConfigured) return synthetic;
 
   const candidateIds = documents
     .filter((item) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(item.id))
@@ -610,53 +614,103 @@ export async function verifyRetrievedEvidence<T extends {
   const workspaceId = workspace.rows[0]?.id;
   if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
 
-  const result = await db.query<{
-    chunk_id: string;
-    document_id: string;
-    title: string;
-    file_name: string;
-    storage_key: string;
-    sha256: string;
-    version_number: number;
-    page_start: number | null;
-    content_sha256: string;
-  }>(
-    `SELECT dc.id AS chunk_id, d.id AS document_id, d.title,
-            dv.source_file_name AS file_name, dv.storage_key, dv.sha256,
-            dv.version_number, dc.page_start, dc.content_sha256
-     FROM document_chunks dc
-     JOIN document_versions dv
-       ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
-     JOIN documents d
-       ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
-     WHERE dc.workspace_id = $1 AND dc.id = ANY($2::uuid[])`,
-    [workspaceId, candidateIds]
-  );
+  const [chunks, experiments, findings] = await Promise.all([
+    db.query<{
+      chunk_id: string;
+      document_id: string;
+      title: string;
+      file_name: string;
+      storage_key: string;
+      sha256: string;
+      version_number: number;
+      page_start: number | null;
+      content_sha256: string;
+    }>(
+      `SELECT dc.id AS chunk_id, d.id AS document_id, d.title,
+              dv.source_file_name AS file_name, dv.storage_key, dv.sha256,
+              dv.version_number, dc.page_start, dc.content_sha256
+       FROM document_chunks dc
+       JOIN document_versions dv
+         ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
+       JOIN documents d
+         ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+       WHERE dc.workspace_id = $1 AND dc.id = ANY($2::uuid[])`,
+      [workspaceId, candidateIds]
+    ),
+    db.query<ExperimentEvidenceRow>(
+      `SELECT id, title, hypothesis, method_summary, outcome_status,
+              metrics, environment, is_synthetic
+       FROM experiments
+       WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+      [workspaceId, candidateIds]
+    ),
+    db.query<FindingEvidenceRow>(
+      `SELECT id, statement, status, source_kind
+       FROM findings
+       WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+      [workspaceId, candidateIds]
+    )
+  ]);
 
-  const canonical = new Map(result.rows.map((row) => [row.chunk_id, row]));
+  const canonicalChunks = new Map(chunks.rows.map((row) => [row.chunk_id, row]));
+  const canonicalExperiments = new Map(experiments.rows.map((row) => [row.id, row]));
+  const canonicalFindings = new Map(findings.rows.map((row) => [row.id, row]));
+
   return documents.flatMap((item) => {
-    const source = canonical.get(item.id);
-    if (!source) {
-      return item.metadata?.is_synthetic === "true" ? [item] : [];
+    const source = canonicalChunks.get(item.id);
+    if (source) {
+      const retrievedContentHash = createHash("sha256").update(item.text).digest("hex");
+      if (retrievedContentHash !== source.content_sha256) return [];
+      return [{
+        ...item,
+        metadata: {
+          ...(item.metadata ?? {}),
+          title: source.title,
+          page: source.page_start === null ? "" : String(source.page_start),
+          source_key: source.storage_key.slice(0, -4),
+          source_document_id: source.document_id,
+          original_file_name: source.file_name,
+          source_sha256: source.sha256,
+          source_version: String(source.version_number),
+          content_sha256: source.content_sha256,
+          source_type: "uploaded_pdf",
+          provenance_status: "database_verified"
+        }
+      }];
     }
-    const retrievedContentHash = createHash("sha256").update(item.text).digest("hex");
-    if (retrievedContentHash !== source.content_sha256) return [];
 
-    return [{
-      ...item,
-      metadata: {
-        ...(item.metadata ?? {}),
-        title: source.title,
-        page: source.page_start === null ? "" : String(source.page_start),
-        source_key: source.storage_key.slice(0, -4),
-        source_document_id: source.document_id,
-        original_file_name: source.file_name,
-        source_sha256: source.sha256,
-        source_version: String(source.version_number),
-        content_sha256: source.content_sha256,
-        source_type: "uploaded_pdf",
-        provenance_status: "database_verified"
-      }
-    }];
+    const experiment = canonicalExperiments.get(item.id);
+    if (experiment) {
+      if (item.text !== buildExperimentEvidenceText(experiment)) return [];
+      return [{
+        ...item,
+        metadata: {
+          ...(item.metadata ?? {}),
+          title: experiment.title,
+          outcome_status: experiment.outcome_status,
+          is_synthetic: String(experiment.is_synthetic),
+          source_type: "experiment_record",
+          provenance_status: "database_verified"
+        }
+      }];
+    }
+
+    const finding = canonicalFindings.get(item.id);
+    if (finding) {
+      if (item.text !== buildFindingEvidenceText(finding)) return [];
+      return [{
+        ...item,
+        metadata: {
+          ...(item.metadata ?? {}),
+          title: "Saved research finding",
+          finding_status: finding.status,
+          source_kind: finding.source_kind,
+          source_type: "research_finding",
+          provenance_status: "database_verified"
+        }
+      }];
+    }
+
+    return item.metadata?.is_synthetic === "true" ? [item] : [];
   });
 }
