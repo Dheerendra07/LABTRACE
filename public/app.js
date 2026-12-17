@@ -71,7 +71,7 @@
       const title = document.createElement("strong");
       title.textContent = `[${item.label}] ${item.title}`;
       const meta = document.createElement("small");
-      meta.textContent = `SOURCE ${item.sourceId} · ${item.page ? `PAGE ${item.page} · ` : ""}SCORE ${Number(item.score).toFixed(3)}`;
+      meta.textContent = `SOURCE ${item.sourceId} · ${item.version ? `VERSION ${item.version} · ` : ""}${item.page ? `PAGE ${item.page} · ` : ""}SCORE ${Number(item.score).toFixed(3)}`;
       card.append(title, meta);
       if (item.sourceKey) {
         const line = document.createElement("p");
