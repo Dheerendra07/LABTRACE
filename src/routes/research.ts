@@ -1,14 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { timingSafeEqual } from "node:crypto";
-import { z } from "zod";
-import multer from "multer";
 import { access } from "node:fs/promises";
-import {
-  getOriginalPdfPath,
-  persistOriginalPdf,
-  preparePdf,
-  removeOriginalPdf
-} from "../services/pdf-ingestion";
+import multer from "multer";
+import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import {
   addResearchDocuments,
@@ -17,6 +11,12 @@ import {
   retrieveResearchEvidence,
   type ResearchDocumentInput
 } from "../services/moss";
+import {
+  getOriginalPdfPath,
+  persistOriginalPdf,
+  preparePdf,
+  removeOriginalPdf
+} from "../services/pdf-ingestion";
 import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
 
 export const researchRouter = Router();
@@ -25,7 +25,8 @@ const pdfUploadHandler = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => {
-    if (file.mimetype !== "application/pdf") {
+    const looksLikePdf = file.mimetype === "application/pdf" || file.originalname.toLowerCase().endsWith(".pdf");
+    if (!looksLikePdf) {
       callback(new Error("Only PDF files are accepted."));
       return;
     }
@@ -193,23 +194,22 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     return;
   }
 
-  let prepared: Awaited<ReturnType<typeof preparePdf>> | undefined;
-  let stored = false;
-
+  let prepared: Awaited<ReturnType<typeof preparePdf>>;
   try {
     prepared = await preparePdf(req.file.buffer, req.file.originalname);
-    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
-    stored = true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to parse PDF.";
+    res.status(422).json({ error: { code: "PDF_PARSE_FAILED", message } });
+    return;
+  }
 
+  try {
+    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
     try {
-      if (mode === "create") {
-        await createResearchIndex(prepared.documents);
-      } else {
-        await addResearchDocuments(prepared.documents);
-      }
+      if (mode === "create") await createResearchIndex(prepared.documents);
+      else await addResearchDocuments(prepared.documents);
     } catch (error) {
       await removeOriginalPdf(prepared.sourceKey);
-      stored = false;
       throw error;
     }
 
@@ -228,7 +228,6 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
       }
     });
   } catch (error) {
-    if (stored && prepared) await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
     handleError(res, error);
   }
 }
