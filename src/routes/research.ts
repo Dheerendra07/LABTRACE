@@ -184,6 +184,25 @@ researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (re
       return;
     }
 
+    if (!hasMossCredentials()) {
+      const references = buildCitationReferences(verifiedDocuments);
+      res.json({
+        status: "retrieval_only",
+        answer: "Relevant research records were retrieved and their provenance was verified. Configure Moss project credentials on the server to generate an AI synthesis.",
+        citations: [],
+        citationValidation: {
+          unknownLabels: [],
+          warning: "This is a retrieval-only result. No AI-generated answer was produced."
+        },
+        retrievedEvidence: references,
+        retrievalSources: retrieval.sources,
+        unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
+        retrievalMs: retrieval.retrievalMs,
+        model: null
+      });
+      return;
+    }
+
     const generated = await generateResearchAnswer(parsed.data.question, verifiedDocuments);
     const references = buildCitationReferences(verifiedDocuments);
     const citations = extractKnownCitations(generated.answer, references);
@@ -461,6 +480,24 @@ researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, as
     }
 
     const references = buildCitationReferences(verifiedDocuments);
+    if (!hasMossCredentials()) {
+      res.json({
+        status: "retrieval_only",
+        answer: "Relevant research records were retrieved and their provenance was verified. Configure Moss project credentials on the server to generate an AI synthesis.",
+        citations: [],
+        citationValidation: {
+          unknownLabels: [],
+          warning: "This is a retrieval-only result. No AI-generated answer was produced."
+        },
+        retrievedEvidence: references,
+        retrievalSources: retrieval.sources,
+        unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
+        retrievalMs: retrieval.retrievalMs,
+        model: null
+      });
+      return;
+    }
+
     const generationStarted = performance.now();
     const generation = await streamResearchAnswer(parsed.data.question, verifiedDocuments);
 
