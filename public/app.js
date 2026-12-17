@@ -143,37 +143,147 @@
     }
   }
 
+  async function loadWorkspaceAdmin() {
+    const panel = $("memberAdminPanel");
+    const canManage = currentUser && ["owner", "admin"].includes(currentUser.role);
+    panel.classList.toggle("hidden", !canManage);
+    if (!canManage) return;
+
+    try {
+      const [memberData, invitationData] = await Promise.all([
+        api("/api/v1/auth/members"),
+        api("/api/v1/auth/invitations")
+      ]);
+      const membersHost = $("workspaceMembersList");
+      membersHost.replaceChildren();
+      for (const member of memberData.members) {
+        const row = document.createElement("div");
+        row.className = "workspace-member-row";
+        const details = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = member.displayName;
+        const email = document.createElement("small");
+        email.textContent = member.email;
+        details.append(name, email);
+        const role = document.createElement("span");
+        role.className = "member-role-pill";
+        role.textContent = member.role.toUpperCase();
+        row.append(details, role);
+
+        if (currentUser.role === "owner" && member.role !== "owner") {
+          const select = document.createElement("select");
+          for (const value of ["admin", "researcher", "viewer"]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value;
+            option.selected = member.role === value;
+            select.append(option);
+          }
+          const save = document.createElement("button");
+          save.className = "text-button";
+          save.type = "button";
+          save.textContent = "Save role";
+          save.addEventListener("click", async () => {
+            try {
+              await api("/api/v1/auth/members/" + encodeURIComponent(member.id) + "/role", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ role: select.value })
+              });
+              toast("Member role updated.");
+              await loadWorkspaceAdmin();
+            } catch (error) { toast(error.message); }
+          });
+          row.append(select, save);
+        }
+        membersHost.append(row);
+      }
+      if (!memberData.members.length) membersHost.textContent = "No members yet.";
+
+      const invitationsHost = $("workspaceInvitationsList");
+      invitationsHost.replaceChildren();
+      for (const invite of invitationData.invitations) {
+        const row = document.createElement("div");
+        row.className = "workspace-member-row";
+        const details = document.createElement("div");
+        const email = document.createElement("strong");
+        email.textContent = invite.email;
+        const expires = document.createElement("small");
+        expires.textContent = invite.role.toUpperCase() + " · expires " + new Date(invite.expiresAt).toLocaleString();
+        details.append(email, expires);
+        const revoke = document.createElement("button");
+        revoke.className = "text-button";
+        revoke.type = "button";
+        revoke.textContent = "Revoke";
+        revoke.addEventListener("click", async () => {
+          try {
+            await api("/api/v1/auth/invitations/" + encodeURIComponent(invite.id) + "/revoke", {
+              method: "POST"
+            });
+            toast("Invitation revoked.");
+            await loadWorkspaceAdmin();
+          } catch (error) { toast(error.message); }
+        });
+        row.append(details, revoke);
+        invitationsHost.append(row);
+      }
+      if (!invitationData.invitations.length) invitationsHost.textContent = "No pending invitations.";
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+
   async function openAuthDialog() {
     $("authFeedback").textContent = "";
     $("bootstrapTokenInput").value = "";
     $("displayNameInput").value = "";
     $("emailInput").value = "";
     $("passwordInput").value = "";
+    $("inviteRoleNotice").classList.add("hidden");
+    $("memberAdminPanel").classList.add("hidden");
+    $("inviteLinkPanel").classList.add("hidden");
     try {
       authStatus = await api("/api/v1/auth/status");
+      const isInvite = Boolean(pendingInviteToken && pendingInvite);
       if (authenticated && currentUser) {
         $("authTitle").textContent = "Workspace account";
         $("authIntro").textContent = "Signed in as " + currentUser.email + ". Your role is " + currentUser.role + ".";
         $("bootstrapFields").classList.add("hidden");
+        $("displayNameFields").classList.add("hidden");
+        $("inviteRoleNotice").classList.add("hidden");
         $("emailInput").classList.add("hidden");
         $("emailLabel").classList.add("hidden");
         $("passwordInput").classList.add("hidden");
         $("passwordLabel").classList.add("hidden");
         $("logoutButton").classList.remove("hidden");
         $("authSubmit").classList.add("hidden");
+        await loadWorkspaceAdmin();
       } else {
-        $("authTitle").textContent = authStatus.bootstrapRequired ? "Create the first owner" : "Sign in to LABTRACE";
-        $("authIntro").textContent = authStatus.bootstrapRequired
-          ? "Create the first owner account. The bootstrap token is used once; normal access will use your account session."
-          : "Sign in with your workspace account. Your session is stored in an HttpOnly cookie.";
-        $("bootstrapFields").classList.toggle("hidden", !authStatus.bootstrapRequired);
+        $("bootstrapFields").classList.toggle("hidden", !authStatus.bootstrapRequired || isInvite);
+        $("displayNameFields").classList.toggle("hidden", !(authStatus.bootstrapRequired || isInvite));
         $("emailInput").classList.remove("hidden");
         $("emailLabel").classList.remove("hidden");
         $("passwordInput").classList.remove("hidden");
         $("passwordLabel").classList.remove("hidden");
         $("logoutButton").classList.add("hidden");
         $("authSubmit").classList.remove("hidden");
-        $("authSubmit").textContent = authStatus.bootstrapRequired ? "Create owner account" : "Sign in";
+        $("memberAdminPanel").classList.add("hidden");
+        if (isInvite) {
+          $("authTitle").textContent = "Join the research workspace";
+          $("authIntro").textContent = "Create your account to join this LABTRACE workspace.";
+          $("emailInput").value = pendingInvite.email;
+          $("emailInput").readOnly = true;
+          $("inviteRoleNotice").textContent = "Invitation for " + pendingInvite.email + " · role: " + pendingInvite.role + " · expires " + new Date(pendingInvite.expiresAt).toLocaleString() + ". This link is single-use; confirm with the person who shared it if unexpected.";
+          $("inviteRoleNotice").classList.remove("hidden");
+          $("authSubmit").textContent = "Accept invitation";
+        } else {
+          $("emailInput").readOnly = false;
+          $("authTitle").textContent = authStatus.bootstrapRequired ? "Create the first owner" : "Sign in to LABTRACE";
+          $("authIntro").textContent = authStatus.bootstrapRequired
+            ? "Create the first owner account. The one-time bootstrap token will not be used for normal sign-in."
+            : "Sign in with your workspace account. Your session is stored in an HttpOnly cookie.";
+          $("authSubmit").textContent = authStatus.bootstrapRequired ? "Create owner account" : "Sign in";
+        }
       }
     } catch (error) {
       $("authFeedback").textContent = error.message;
@@ -200,16 +310,26 @@
   $("authSubmit").addEventListener("click", async () => {
     const email = $("emailInput").value.trim();
     const password = $("passwordInput").value;
-    if (!email || !password) {
+    const isInvite = Boolean(pendingInviteToken && pendingInvite);
+    const isBootstrap = Boolean(authStatus.bootstrapRequired) && !isInvite;
+    if (!isInvite && (!email || !password)) {
       $("authFeedback").textContent = "Enter your email and password.";
       return;
     }
-    const isBootstrap = Boolean(authStatus.bootstrapRequired);
     const button = $("authSubmit");
-    setBusy(button, true, isBootstrap ? "Creating owner…" : "Signing in…");
+    setBusy(button, true, isInvite ? "Joining workspace…" : isBootstrap ? "Creating owner…" : "Signing in…");
     try {
       let result;
-      if (isBootstrap) {
+      if (isInvite) {
+        const displayName = $("displayNameInput").value.trim();
+        if (displayName.length < 2) throw new Error("Enter a display name.");
+        if (password.length < 12) throw new Error("Password must be at least 12 characters.");
+        result = await api("/api/v1/auth/invitations/accept", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: pendingInviteToken, displayName, password })
+        });
+      } else if (isBootstrap) {
         const bootstrapToken = $("bootstrapTokenInput").value.trim();
         const displayName = $("displayNameInput").value.trim();
         if (bootstrapToken.length < 32) throw new Error("Enter the one-time bootstrap token from the server environment.");
@@ -232,16 +352,55 @@
       setAuthenticated(result.user);
       $("passwordInput").value = "";
       $("bootstrapTokenInput").value = "";
+      if (isInvite) {
+        pendingInviteToken = "";
+        pendingInvite = null;
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
       $("settingsDialog").close();
       await refreshStatus();
-      toast(isBootstrap ? "Owner account created. Your session is active." : "Signed in successfully.");
+      toast(isInvite ? "Workspace invitation accepted." : isBootstrap ? "Owner account created. Your session is active." : "Signed in successfully.");
     } catch (error) {
       $("authFeedback").textContent = error.message;
     } finally {
       setBusy(button, false, "");
-      if (!authenticated) button.textContent = isBootstrap ? "Create owner account" : "Sign in";
+      if (!authenticated) button.textContent = isInvite ? "Accept invitation" : isBootstrap ? "Create owner account" : "Sign in";
     }
   });
+
+  $("createInviteButton").addEventListener("click", async () => {
+    const email = $("inviteEmailInput").value.trim();
+    const role = $("inviteRoleSelect").value;
+    if (!email) { toast("Enter the collaborator's email address."); return; }
+    const button = $("createInviteButton");
+    setBusy(button, true, "Creating invite…");
+    try {
+      const result = await api("/api/v1/auth/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, role })
+      });
+      const url = window.location.origin + window.location.pathname + "#invite=" + encodeURIComponent(result.invitation.token);
+      $("inviteLinkInput").value = url;
+      $("inviteLinkPanel").classList.remove("hidden");
+      $("inviteEmailInput").value = "";
+      toast("One-time invite created. Share the link privately.");
+      await loadWorkspaceAdmin();
+    } catch (error) { toast(error.message); }
+    finally { setBusy(button, false, ""); }
+  });
+
+  $("copyInviteLink").addEventListener("click", async () => {
+    const value = $("inviteLinkInput").value;
+    try {
+      await navigator.clipboard.writeText(value);
+      toast("Invitation link copied. Share it privately.");
+    } catch {
+      $("inviteLinkInput").select();
+      toast("Select and copy the invitation link manually.");
+    }
+  });
+
   $("browseButton").addEventListener("click", () => $("pdfInput").click());
   $("dropZone").addEventListener("click", (event) => {
     if (!event.target.closest("button")) $("pdfInput").click();
