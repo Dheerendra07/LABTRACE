@@ -91,12 +91,12 @@
           <div class="answer-head"><span class="section-kicker">RESEARCH RESPONSE</span><span class="subtle-tag" id="latencyLabel">—</span></div>
           <div class="answer-text" id="answerText"></div>
           <div class="finding-save-row">
-            <label class="field-label" for="answerFindingStatus">SAVE ANSWER AS A RESEARCH FINDING</label>
+            <label class="field-label" for="answerFindingStatus">SAVE ANSWER AS A FINDING (PAPER EVIDENCE)</label>
             <div class="form-row">
               <select id="answerFindingStatus"><option value="unknown">Unknown</option><option value="inconclusive">Inconclusive</option><option value="supported">Supported (researcher-reviewed)</option><option value="contradicted">Contradicted (researcher-reviewed)</option></select>
               <button class="secondary-button" id="saveAnswerFinding" disabled>Save with retrieved evidence</button>
             </div>
-            <small class="micro-copy">Saving records your selected status and links the retrieved passages as context. It does not independently validate the scientific claim.</small>
+            <small class="micro-copy">Saving links matching uploaded-paper chunks as context. Experiment/finding-only answers remain unsaved because their records use different evidence relations.</small>
           </div>
           <div id="citationWarning" class="warning hidden"></div>
           <div class="evidence-list"><div class="evidence-title">RETRIEVED EVIDENCE <span id="evidenceCount"></span></div><div id="evidenceItems"></div></div>
