@@ -600,9 +600,9 @@ export async function retrieveDatabaseEvidence(
          ON target.workspace_id = rr.workspace_id AND target.id = rr.target_entity_id
        WHERE rr.workspace_id = $2
          AND (
-           source.search_vector @@ websearch_to_tsquery('english', $1)
-           OR target.search_vector @@ websearch_to_tsquery('english', $1)
-           OR rr.search_vector @@ websearch_to_tsquery('english', $1)
+           source.search_vector @@ websearch_to_tsquery('english', replace($1, ' ', ' OR '))
+           OR target.search_vector @@ websearch_to_tsquery('english', replace($1, ' ', ' OR '))
+           OR rr.search_vector @@ websearch_to_tsquery('english', replace($1, ' ', ' OR '))
          )
        ORDER BY score DESC, rr.created_at DESC
        LIMIT $3`,
