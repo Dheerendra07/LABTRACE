@@ -164,6 +164,7 @@ researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (re
         status: "insufficient_evidence",
         answer: "I could not retrieve supporting research evidence for this question.",
         citations: [],
+        retrievalSources: retrieval.sources,
         retrievalMs: retrieval.retrievalMs
       });
       return;
@@ -176,6 +177,7 @@ researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (re
         answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
         citations: [],
         retrievedEvidence: [],
+        retrievalSources: retrieval.sources,
         unverifiedResultsDiscarded: retrieval.documents.length,
         retrievalMs: retrieval.retrievalMs
       });
@@ -198,6 +200,7 @@ researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (re
           : null
       },
       retrievedEvidence: references,
+      retrievalSources: retrieval.sources,
       unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
       retrievalMs: retrieval.retrievalMs,
       model: generated.model,
@@ -477,6 +480,7 @@ researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, as
     sendEvent("meta", {
       model: generation.model,
       retrievalMs: retrieval.retrievalMs,
+      retrievalSources: retrieval.sources,
       retrievedEvidence: references,
       unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length
     });
@@ -519,6 +523,7 @@ researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, as
           : null
       },
       retrievedEvidence: references,
+      retrievalSources: retrieval.sources,
       unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
       retrievalMs: retrieval.retrievalMs,
       generationMs,
