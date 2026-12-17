@@ -63,22 +63,17 @@ describe("LABTRACE API", () => {
     });
   });
 
-  it("blocks bootstrap operations without configured token", async () => {
+  it("blocks research query requests without an authenticated session", async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/api/v1/research/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: "What does the research say?" })
       });
-      if (env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32) {
-        expect(response.status).toBe(401);
-        expect(await response.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
-      } else {
-        expect(response.status).toBe(503);
-        expect(await response.json()).toMatchObject({
-          error: { code: "ADMIN_TOKEN_NOT_CONFIGURED" }
-        });
-      }
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({
+        error: { code: "AUTHENTICATION_REQUIRED" }
+      });
     });
   });
 
