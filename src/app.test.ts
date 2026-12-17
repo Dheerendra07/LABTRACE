@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { app } from "./app";
-import { env } from "./config/env";
+import { env, hasMossCredentials } from "./config/env";
 import { databaseConfigured, pool } from "./db/pool";
+import { createExperiment } from "./db/research-repository";
 
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const server = app.listen(0);
@@ -102,4 +103,49 @@ describe("LABTRACE API", () => {
       }
     }
   });
+
+  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN || hasMossCredentials())(
+    "retrieves and verifies PostgreSQL research memory when Moss inference is not configured",
+    async () => {
+      const title = `LABTRACE retrieval fixture ${crypto.randomUUID()}`;
+      const experiment = await createExperiment({
+        title,
+        hypothesis: "The synthetic parachute pipeline should preserve experiment provenance.",
+        methodSummary: "A database full-text retrieval integration fixture.",
+        outcomeStatus: "inconclusive",
+        isSynthetic: true
+      });
+
+      try {
+        await withServer(async (baseUrl) => {
+          const response = await fetch(`${baseUrl}/api/v1/research/query/stream`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.LABTRACE_ADMIN_TOKEN}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              question: "What does the parachute pipeline experiment say about provenance?",
+              topK: 6
+            })
+          });
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get("content-type")).toContain("application/json");
+          const body = await response.json() as {
+            status: string;
+            answer: string;
+            retrievalSources: string[];
+            retrievedEvidence: Array<{ sourceId: string; title: string }>;
+          };
+          expect(body.status).toBe("retrieval_only");
+          expect(body.retrievalSources).toContain("postgres_full_text");
+          expect(body.retrievedEvidence.some((item) => item.sourceId === experiment.id && item.title === title)).toBe(true);
+          expect(body.answer).toContain("Configure Moss project credentials");
+        });
+      } finally {
+        if (pool) await pool.query("DELETE FROM experiments WHERE id = $1", [experiment.id]);
+      }
+    }
+  );
 });
