@@ -51,8 +51,8 @@ export async function persistPdfSource(
       }
     } else {
       await client.query(
-        \`INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
-         VALUES ($1, $2, $3, 'paper', $4)\`,
+        `INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
+         VALUES ($1, $2, $3, 'paper', $4)`,
         [documentId, workspaceId, prepared.title, originalName]
       );
     }
@@ -64,16 +64,16 @@ export async function persistPdfSource(
     const versionNumber = versionResult.rows[0]?.version_number ?? 1;
 
     await client.query(
-      \`INSERT INTO document_versions
+      `INSERT INTO document_versions
        (id, workspace_id, document_id, version_number, sha256, storage_key, mime_type, byte_size, source_file_name)
-       VALUES ($1, $2, $3, $4, $5, $6, 'application/pdf', $7, $8)\`,
+       VALUES ($1, $2, $3, $4, $5, $6, 'application/pdf', $7, $8)`,
       [
         prepared.versionId,
         workspaceId,
         documentId,
         versionNumber,
         prepared.sha256,
-        \`\${prepared.sourceKey}.pdf\`,
+        `${prepared.sourceKey}.pdf`,
         byteSize,
         originalName
       ]
@@ -82,10 +82,10 @@ export async function persistPdfSource(
     for (let index = 0; index < prepared.documents.length; index += 1) {
       const item = prepared.documents[index]!;
       await client.query(
-        \`INSERT INTO document_chunks
+        `INSERT INTO document_chunks
          (id, workspace_id, document_version_id, ordinal, page_start, page_end,
           section_path, content, content_sha256, token_count)
-         VALUES ($1, $2, $3, $4, $5, $5, ARRAY[]::TEXT[], $6, $7, $8)\`,
+         VALUES ($1, $2, $3, $4, $5, $5, ARRAY[]::TEXT[], $6, $7, $8)`,
         [
           item.id,
           workspaceId,
@@ -100,8 +100,8 @@ export async function persistPdfSource(
     }
 
     await client.query(
-      \`INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingested', 'document_version', $2, $3::jsonb)\`,
+      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.version_ingested', 'document_version', $2, $3::jsonb)`,
       [workspaceId, prepared.versionId, JSON.stringify({
         documentId,
         versionNumber,
@@ -143,8 +143,8 @@ export async function deletePdfSource(
     );
 
     await client.query(
-      \`INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingestion_rolled_back', 'document_version', $2, $3::jsonb)\`,
+      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.version_ingestion_rolled_back', 'document_version', $2, $3::jsonb)`,
       [workspaceId, persisted.versionId, JSON.stringify({
         documentId: persisted.documentId,
         sourceKey: persisted.sourceKey,
@@ -157,14 +157,14 @@ export async function deletePdfSource(
 export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boolean> {
   const db = await requireDatabase();
   const result = await db.query(
-    \`SELECT 1
+    `SELECT 1
      FROM document_versions dv
      JOIN documents d
        ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
      JOIN workspaces w ON w.id = d.workspace_id
      WHERE w.is_default = TRUE AND dv.storage_key = $1
-     LIMIT 1\`,
-    [\`\${sourceKey}.pdf\`]
+     LIMIT 1`,
+    [`${sourceKey}.pdf`]
   );
   return Boolean(result.rows[0]);
 }
@@ -184,7 +184,7 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     chunk_count: string;
     ingested_at: Date;
   }>(
-    \`SELECT d.id, left(dv.storage_key, length(dv.storage_key) - 4) AS source_key,
+    `SELECT d.id, left(dv.storage_key, length(dv.storage_key) - 4) AS source_key,
             dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
             dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
@@ -196,7 +196,7 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
      GROUP BY d.id, dv.id, d.title, d.document_type, dv.storage_key,
               dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number, dv.ingested_at
      ORDER BY dv.ingested_at DESC
-     LIMIT 200\`
+     LIMIT 200`
   );
 
   return result.rows.map((row) => ({
