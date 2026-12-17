@@ -10,22 +10,19 @@ ALTER TABLE experiments
   GENERATED ALWAYS AS (
     to_tsvector(
       'english',
-      concat_ws(
-        ' ',
-        title,
-        hypothesis,
-        method_summary,
-        outcome_status,
-        metrics::text,
-        environment::text
-      )
+      coalesce(title, '') || ' ' ||
+      coalesce(hypothesis, '') || ' ' ||
+      coalesce(method_summary, '') || ' ' ||
+      coalesce(outcome_status, '') || ' ' ||
+      coalesce(metrics::text, '') || ' ' ||
+      coalesce(environment::text, '')
     )
   ) STORED;
 
 ALTER TABLE findings
   ADD COLUMN search_vector tsvector
   GENERATED ALWAYS AS (
-    to_tsvector('english', concat_ws(' ', statement, status, source_kind))
+    to_tsvector('english', coalesce(statement, '') || ' ' || coalesce(status, '') || ' ' || coalesce(source_kind, ''))
   ) STORED;
 
 CREATE INDEX document_chunks_search_gin_idx
