@@ -1,0 +1,85 @@
+[
+  {
+    "id": "syn-exp-r14-001",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — Experiment R-14 compared two embedding model versions on a fixed retrieval query set. Version v2 retrieved fewer expected passages than v1 on 3 of 10 demonstration queries. The team did not treat this small synthetic sample as a general model ranking.",
+    "metadata": {
+      "title": "Synthetic Experiment R-14",
+      "page": "1",
+      "record_type": "experiment",
+      "is_synthetic": "true",
+      "experiment_id": "R-14"
+    }
+  },
+  {
+    "id": "syn-decision-r14-002",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — Decision D-14 retained embedding version v1 for the demonstration branch until a larger evaluation could be run. The decision cites the R-14 synthetic comparison and explicitly records that the evidence is insufficient for a general conclusion.",
+    "metadata": {
+      "title": "Synthetic Decision D-14",
+      "page": "1",
+      "record_type": "decision",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-negative-missing-version-003",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — Experiment R-18 is marked INCONCLUSIVE because the dataset version and preprocessing script were not recorded. Its reported score cannot be compared reliably with other runs. The record is not classified as a failed method.",
+    "metadata": {
+      "title": "Synthetic Inconclusive Experiment R-18",
+      "page": "2",
+      "record_type": "experiment_result",
+      "outcome": "inconclusive",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-protocol-provenance-004",
+    "text": "SYNTHETIC DEMONSTRATION PROTOCOL — A reproducible retrieval record should capture the source dataset identifier and version, preprocessing steps, train/evaluation split, embedding model and version, chunking configuration, index build timestamp, top-k, alpha, query set, expected evidence IDs, software revision and measured latency environment.",
+    "metadata": {
+      "title": "Synthetic Reproducibility Protocol",
+      "page": "1",
+      "record_type": "protocol",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-decision-chunk-size-005",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — Decision D-22 selected a 768-token target chunk size with 96-token overlap for the next controlled test. The reason was to compare more complete method sections against smaller fragments. This is a planned test configuration, not a validated optimum.",
+    "metadata": {
+      "title": "Synthetic Chunking Decision D-22",
+      "page": "3",
+      "record_type": "decision",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-contradiction-chunks-006",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — In the illustrative comparison, the larger chunk configuration did not improve every query. It helped questions requiring a full methodology section but reduced precision for exact metric lookups. This contradicts the blanket claim that larger chunks always improve retrieval.",
+    "metadata": {
+      "title": "Synthetic Chunking Comparison",
+      "page": "4",
+      "record_type": "result",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-baseline-vector-007",
+    "text": "SYNTHETIC DEMONSTRATION BASELINE — Vector-only retrieval can find semantically related passages but may miss exact experiment identifiers, version strings, metric names and protocol codes. A hybrid system should compare semantic retrieval with lexical retrieval and evaluate their combined ranking.",
+    "metadata": {
+      "title": "Synthetic Retrieval Baseline",
+      "page": "1",
+      "record_type": "baseline",
+      "is_synthetic": "true"
+    }
+  },
+  {
+    "id": "syn-negative-repeat-008",
+    "text": "SYNTHETIC DEMONSTRATION RECORD — Experiment R-09 was stopped because the environment did not match the documented software and data versions. It is retained as a failed reproducibility attempt and must not be described as proof that the research method itself failed.",
+    "metadata": {
+      "title": "Synthetic Failed Reproduction R-09",
+      "page": "2",
+      "record_type": "experiment_result",
+      "outcome": "failed_reproduction",
+      "is_synthetic": "true"
+    }
+  }
+]
