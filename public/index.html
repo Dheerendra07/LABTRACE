@@ -21,6 +21,8 @@
       <div class="workspace-label">WORKSPACE</div>
       <button class="nav-item active" data-view="research"><span class="nav-icon">⌕</span> Research desk</button>
       <button class="nav-item" data-view="sources"><span class="nav-icon">▤</span> Source library</button>
+      <button class="nav-item" data-view="experiments"><span class="nav-icon">⌁</span> Experiment memory</button>
+      <button class="nav-item" data-view="graph"><span class="nav-icon">⟷</span> Research graph</button>
       <div class="sidebar-bottom">
         <div class="privacy-note"><span class="privacy-dot"></span><div><strong>Evidence-first mode</strong><small>Source-linked answers only</small></div></div>
         <div class="version">STANDALONE PREVIEW · V0.2</div>
@@ -42,7 +44,7 @@
           <div class="eyebrow"><span class="eyebrow-line"></span> AI / ML RESEARCH MEMORY</div>
           <h1>Keep the evidence.<br><em>Continue the research.</em></h1>
           <p class="hero-copy">Search across research records, recover previous findings, and inspect the sources behind every answer.</p>
-          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>PRIVATE WORKSPACE · API CONNECTED</span></div>
+          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>TOKEN-RESTRICTED PROTOTYPE · API STATUS</span></div>
         </div>
 
         <div class="status-grid">
@@ -95,7 +97,39 @@
 
       <section class="content hidden" id="sourcesView">
         <div class="section-heading"><div><span class="section-kicker">SOURCE LIBRARY</span><h2>Research sources</h2></div></div>
-        <div class="empty-library"><div class="empty-icon">▤</div><h3>Source catalogue is being built</h3><p>Uploaded source metadata currently appears in the processing results and answer evidence. A persistent database-backed library is the next milestone.</p><button class="secondary-button" id="backToResearch">Return to research desk</button></div>
+        <div class="library-toolbar"><p class="micro-copy">Original source versions, checksums and indexed chunk counts from the default research workspace.</p><button class="secondary-button" id="refreshSources">Refresh sources</button></div>
+        <div id="sourcesList" class="record-list"><div class="empty-library"><div class="empty-icon">▤</div><h3>Loading source catalogue</h3><p>Connect the API token to view uploaded research papers.</p></div></div>
+      </section>
+
+      <section class="content hidden" id="experimentsView">
+        <div class="section-heading"><div><span class="section-kicker">RESEARCH MEMORY</span><h2>Record an experiment</h2></div><span class="subtle-tag">FAILED + INCONCLUSIVE ARE FIRST-CLASS OUTCOMES</span></div>
+        <section class="query-panel experiment-form">
+          <label class="field-label" for="experimentTitle">EXPERIMENT TITLE</label>
+          <input id="experimentTitle" maxlength="240" placeholder="e.g. Retrieval evaluation — embedding version comparison">
+          <label class="field-label" for="experimentHypothesis">HYPOTHESIS</label>
+          <textarea id="experimentHypothesis" rows="2" maxlength="5000" placeholder="What did the team expect to observe?"></textarea>
+          <label class="field-label" for="experimentMethod">METHOD SUMMARY</label>
+          <textarea id="experimentMethod" rows="2" maxlength="10000" placeholder="Dataset, model, configuration and procedure..."></textarea>
+          <div class="form-row">
+            <div><label class="field-label" for="experimentOutcome">OUTCOME</label><select id="experimentOutcome"><option value="not_run">Not run</option><option value="succeeded">Succeeded</option><option value="failed">Failed</option><option value="inconclusive">Inconclusive</option></select></div>
+            <label class="check-field"><input id="experimentSynthetic" type="checkbox"> Synthetic demo record</label>
+          </div>
+          <button class="primary-button" id="saveExperiment">Save experiment <span>↗</span></button>
+        </section>
+        <div class="section-heading query-heading"><div><span class="section-kicker">EXPERIMENT HISTORY</span><h2>Previous runs</h2></div><button class="secondary-button" id="refreshExperiments">Refresh</button></div>
+        <div id="experimentsList" class="record-list"><div class="empty-library"><h3>No experiment records loaded</h3><p>Connect to the API to view research outcomes.</p></div></div>
+      </section>
+
+      <section class="content hidden" id="graphView">
+        <div class="section-heading"><div><span class="section-kicker">CONNECTED RESEARCH CONTEXT</span><h2>Research knowledge graph</h2></div><button class="secondary-button" id="refreshGraph">Refresh graph</button></div>
+        <section class="query-panel graph-form">
+          <label class="field-label" for="entityType">ENTITY TYPE</label>
+          <select id="entityType"><option value="question">Research question</option><option value="hypothesis">Hypothesis</option><option value="method">Method</option><option value="dataset">Dataset</option><option value="model">Model</option><option value="metric">Metric</option><option value="researcher">Researcher</option><option value="code_version">Code version</option></select>
+          <label class="field-label" for="entityName">ENTITY NAME</label>
+          <input id="entityName" maxlength="240" placeholder="e.g. Hybrid retrieval for AI papers">
+          <button class="primary-button" id="saveEntity">Add research entity <span>↗</span></button>
+        </section>
+        <div id="graphSummary" class="record-list"><div class="empty-library"><h3>Graph not loaded</h3><p>Research entities and their evidence-linked relationships will appear here.</p></div></div>
       </section>
     </main>
   </div>
