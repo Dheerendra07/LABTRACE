@@ -5,11 +5,18 @@ The initial schema lives in `database/migrations/001_initial_schema.sql`.
 ## Core records
 - Workspace and membership: tenant boundary and role assignment.
 - Document and document version: logical source plus immutable ingested versions.
-- Document chunk: extracted passage with page, section, checksum and optional embedding.
+- Document chunk: extracted passage with page, section, checksum and optional embedding. PostgreSQL full-text search reads canonical chunk content; Moss stores the hybrid retrieval index.
 - Research entity and relation: graph nodes and evidence-linked edges.
 - Finding and finding evidence: claim status plus explicit supporting, contradicting or contextual passages.
-- Experiment: structured outcomes, including failed and inconclusive runs; synthetic demo data is explicitly labelled.
+- Experiment: structured outcomes, including failed and inconclusive runs; synthetic demo data is explicitly labelled. Experiments participate in PostgreSQL full-text RAG.
+- Finding: a researcher-assessed statement with an explicit status and evidence links; findings also participate in PostgreSQL full-text RAG.
 - Audit event: append-oriented record of important user actions.
+
+## Retrieval invariants
+1. Moss and PostgreSQL retrieval are combined by Reciprocal Rank Fusion rather than comparing raw scores from different systems.
+2. PostgreSQL-returned source chunks, experiments and findings are reloaded from canonical rows and compared with their canonical text before answer generation.
+3. Unregistered or checksum-mismatched passages are discarded; only explicit synthetic records may bypass a source row.
+4. When Moss inference is unavailable, the API may return verified retrieval results but must not imply an AI synthesis was generated.
 
 ## Required application invariants
 1. Every read and write is scoped by an authorized workspace membership.
