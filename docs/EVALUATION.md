@@ -20,7 +20,7 @@ Both commands make live requests to the configured Moss project and may consume 
 ## Application retrieval architecture
 The live application combines two ranked lists:
 - Moss hybrid search over the configured Moss index.
-- PostgreSQL full-text search over canonical PDF chunks, experiment records and saved findings.
+- PostgreSQL full-text search over canonical PDF chunks, experiment records, saved findings and research graph entities.
 
 The two lists are merged with Reciprocal Rank Fusion (RRF), which uses rank positions instead of comparing raw scores from different systems. Every PostgreSQL candidate is checked again against its canonical row and chunk hash before generation. The standalone benchmark script currently measures Moss keyword/hybrid/semantic modes on the synthetic corpus; it does **not yet** benchmark the full Moss+PostgreSQL fusion path. A separate judged dataset is required before making quality claims about the combined retriever.
 
