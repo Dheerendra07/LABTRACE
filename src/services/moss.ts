@@ -101,7 +101,8 @@ const RESEARCH_INSTRUCTIONS = [
   "Do not invent citations, experiments, measurements, authors, or conclusions.",
   "Distinguish a failed result from an inconclusive result.",
   "When evidence is insufficient or conflicting, say so explicitly.",
-  "Do not claim a source proves scientific truth; describe what it reports."
+  "Do not claim a source proves scientific truth; describe what it reports.",
+  "If evidence comes from multiple versions of one document, distinguish the version and cite the exact revision. Do not silently merge conflicting versions."
 ].join(" ");
 
 function buildEvidenceInput(question: string, evidence: RetrievedDocument[]): string {
