@@ -28,6 +28,20 @@ describe("LABTRACE API", () => {
     });
   });
 
+  it("reports database readiness separately from process liveness", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/health/ready`);
+      expect([200, 503]).toContain(response.status);
+      const body = await response.json() as {
+        status: string;
+        dependencies: { database: string; mossInference: string };
+      };
+      expect(["ready", "not_ready"]).toContain(body.status);
+      expect(["connected", "unavailable", "not_configured"]).toContain(body.dependencies.database);
+      if (!databaseConfigured) expect(response.status).toBe(503);
+    });
+  });
+
   it("serves the researcher console", async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/console/`);
@@ -45,6 +59,7 @@ describe("LABTRACE API", () => {
       expect(body).toHaveProperty("mossConfigured");
       expect(body).not.toHaveProperty("projectKey");
       expect(body).not.toHaveProperty("apiKey");
+      expect(body).toHaveProperty("databaseConnected");
     });
   });
 
