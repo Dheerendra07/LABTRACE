@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { app } from "./app";
 import { env } from "./config/env";
+import { databaseConfigured, pool } from "./db/pool";
 import { env } from "./config/env";
 
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -74,5 +75,32 @@ describe("LABTRACE API", () => {
         error: { code: "NOT_FOUND", message: "Route not found" }
       });
     });
+  });
+
+  it.skipIf(!databaseConfigured || !env.LABTRACE_ADMIN_TOKEN)("accepts an authorized experiment create request", async () => {
+    let experimentId: string | undefined;
+    try {
+      await withServer(async (baseUrl) => {
+        const response = await fetch(`${baseUrl}/api/v1/research/experiments`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${env.LABTRACE_ADMIN_TOKEN}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            title: `API smoke test ${crypto.randomUUID()}`,
+            outcomeStatus: "inconclusive",
+            isSynthetic: true
+          })
+        });
+        expect(response.status).toBe(201);
+        const body = await response.json() as { experiment: { id: string } };
+        experimentId = body.experiment.id;
+      });
+    } finally {
+      if (experimentId && pool) {
+        await pool.query("DELETE FROM experiments WHERE id = $1", [experimentId]);
+      }
+    }
   });
 });
