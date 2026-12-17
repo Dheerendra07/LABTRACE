@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { env } from "./config/env";
 import { apiRateLimiter } from "./middleware/rate-limit";
 import { healthRouter } from "./routes/health";
+import { authRouter } from "./routes/auth";
 import { researchRouter } from "./routes/research";
 
 export const app = express();
@@ -32,6 +33,7 @@ app.use("/console", express.static(resolve(process.cwd(), "public"), {
 }));
 
 app.use("/health", healthRouter);
+app.use("/api/v1/auth", apiRateLimiter, authRouter);
 app.use("/api/v1/research", apiRateLimiter, researchRouter);
 
 app.use((_req, res) => {
