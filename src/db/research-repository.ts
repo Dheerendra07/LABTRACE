@@ -1,0 +1,190 @@
+import { randomUUID } from "node:crypto";
+import type { PreparedPdf } from "../services/pdf-ingestion";
+import { requireDatabase, withTransaction } from "./pool";
+
+export interface SourceSummary {
+  id: string;
+  title: string;
+  documentType: string;
+  fileName: string;
+  sha256: string;
+  byteSize: number;
+  version: number;
+  chunkCount: number;
+  ingestedAt: string;
+}
+
+async function getDefaultWorkspaceId(client: import("pg").PoolClient): Promise<string> {
+  const result = await client.query<{ id: string }>(
+    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
+  );
+  if (!result.rows[0]) throw new Error("No default workspace exists. Run npm run db:migrate first.");
+  return result.rows[0].id;
+}
+
+export async function persistPdfSource(
+  prepared: PreparedPdf,
+  originalName: string,
+  byteSize: number
+): Promise<void> {
+  await withTransaction(async (client) => {
+    const workspaceId = await getDefaultWorkspaceId(client);
+
+    await client.query(
+      `INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
+       VALUES ($1, $2, $3, 'paper', $4)`,
+      [prepared.sourceKey, workspaceId, prepared.title, originalName]
+    );
+
+    await client.query(
+      `INSERT INTO document_versions
+       (id, workspace_id, document_id, version_number, sha256, storage_key, mime_type, byte_size)
+       VALUES ($1, $2, $3, 1, $4, $5, 'application/pdf', $6)`,
+      [prepared.versionId, workspaceId, prepared.sourceKey, prepared.sha256, `${prepared.sourceKey}.pdf`, byteSize]
+    );
+
+    for (let index = 0; index < prepared.documents.length; index += 1) {
+      const item = prepared.documents[index]!;
+      await client.query(
+        `INSERT INTO document_chunks
+         (id, workspace_id, document_version_id, ordinal, page_start, page_end,
+          section_path, content, content_sha256, token_count)
+         VALUES ($1, $2, $3, $4, $5, $5, ARRAY[]::TEXT[], $6, $7, $8)`,
+        [
+          item.id,
+          workspaceId,
+          prepared.versionId,
+          index,
+          Number(item.metadata.page),
+          item.text,
+          item.metadata.source_sha256,
+          Math.ceil(item.text.length / 4)
+        ]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.ingested', 'document', $2, $3::jsonb)`,
+      [workspaceId, prepared.sourceKey, JSON.stringify({
+        fileName: originalName,
+        sha256: prepared.sha256,
+        pageCount: prepared.pageCount,
+        chunks: prepared.documents.length
+      })]
+    );
+  });
+}
+
+export async function deletePdfSource(sourceKey: string): Promise<void> {
+  await withTransaction(async (client) => {
+    const workspaceId = await getDefaultWorkspaceId(client);
+    await client.query(
+      "DELETE FROM documents WHERE id = $1 AND workspace_id = $2",
+      [sourceKey, workspaceId]
+    );
+    await client.query(
+      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'document.ingestion_rolled_back', 'document', $2, '{}'::jsonb)`,
+      [workspaceId, sourceKey]
+    );
+  });
+}
+
+export async function listPdfSources(): Promise<SourceSummary[]> {
+  const db = await requireDatabase();
+  const workspaceResult = await db.query<{ id: string }>(
+    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
+  );
+  const workspaceId = workspaceResult.rows[0]?.id;
+  if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
+
+  const result = await db.query<{
+    id: string;
+    title: string;
+    document_type: string;
+    file_name: string;
+    sha256: string;
+    byte_size: string;
+    version_number: number;
+    chunk_count: string;
+    ingested_at: Date;
+  }>(
+    `SELECT d.id, d.title, d.document_type,
+            dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
+            dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
+     FROM documents d
+     JOIN document_versions dv ON dv.workspace_id = d.workspace_id AND dv.document_id = d.id
+     LEFT JOIN document_chunks dc ON dc.workspace_id = dv.workspace_id AND dc.document_version_id = dv.id
+     WHERE d.workspace_id = $1
+     GROUP BY d.id, d.title, d.document_type, dv.source_file_name, dv.sha256,
+              dv.byte_size, dv.version_number, dv.ingested_at
+     ORDER BY dv.ingested_at DESC
+     LIMIT 100`,
+    [workspaceId]
+  );
+
+  return result.rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    documentType: row.document_type,
+    fileName: row.file_name,
+    sha256: row.sha256,
+    byteSize: Number(row.byte_size),
+    version: row.version_number,
+    chunkCount: Number(row.chunk_count),
+    ingestedAt: row.ingested_at.toISOString()
+  }));
+}
+
+export async function createExperiment(input: {
+  title: string;
+  hypothesis?: string;
+  methodSummary?: string;
+  outcomeStatus: "succeeded" | "failed" | "inconclusive" | "not_run";
+  metrics?: Record<string, unknown>;
+  environment?: Record<string, unknown>;
+  isSynthetic?: boolean;
+}): Promise<{ id: string }> {
+  const db = await requireDatabase();
+  const workspaceResult = await db.query<{ id: string }>(
+    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
+  );
+  const workspaceId = workspaceResult.rows[0]?.id;
+  if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
+
+  const id = randomUUID();
+  await withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO experiments
+       (id, workspace_id, title, hypothesis, method_summary, outcome_status, metrics, environment, is_synthetic)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)`,
+      [
+        id, workspaceId, input.title, input.hypothesis ?? null, input.methodSummary ?? null,
+        input.outcomeStatus, JSON.stringify(input.metrics ?? {}),
+        JSON.stringify(input.environment ?? {}), input.isSynthetic ?? false
+      ]
+    );
+    await client.query(
+      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, 'experiment.created', 'experiment', $2, $3::jsonb)`,
+      [workspaceId, id, JSON.stringify({ outcomeStatus: input.outcomeStatus, isSynthetic: input.isSynthetic ?? false })]
+    );
+  });
+  return { id };
+}
+
+export async function listExperiments(): Promise<unknown[]> {
+  const db = await requireDatabase();
+  const result = await db.query(
+    `SELECT e.id, e.title, e.hypothesis, e.method_summary AS "methodSummary",
+            e.outcome_status AS "outcomeStatus", e.metrics, e.environment,
+            e.is_synthetic AS "isSynthetic", e.created_at AS "createdAt"
+     FROM experiments e
+     JOIN workspaces w ON w.id = e.workspace_id
+     WHERE w.is_default = TRUE
+     ORDER BY e.created_at DESC
+     LIMIT 200`
+  );
+  return result.rows;
+}
