@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PreparedPdf } from "../services/pdf-ingestion";
-import { requireDatabase, withTransaction } from "./pool";
+import { databaseConfigured, requireDatabase, withTransaction } from "./pool";
 
 export interface SourceSummary {
   id: string;
@@ -343,7 +343,7 @@ export async function verifyRetrievedEvidence<T extends {
   if (!databaseConfigured) return synthetic;
 
   const candidateIds = documents
-    .filter((item) => /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(item.id))
+    .filter((item) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(item.id))
     .map((item) => item.id);
   if (!candidateIds.length) return synthetic;
 
