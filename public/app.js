@@ -460,7 +460,7 @@
         card.append(title, status, source);
         for (const evidence of finding.evidence || []) {
           const line = document.createElement("p");
-          line.textContent = `${evidence.role.toUpperCase()} — ${evidence.documentTitle || "Source"} · ${evidence.fileName || ""} ${evidence.page ? `· page ${evidence.page}` : ""} · chunk ${evidence.chunkId}`;
+          line.textContent = `${evidence.role.toUpperCase()} — ${evidence.documentTitle || "Source"} · ${evidence.fileName || ""} ${evidence.version ? `· v${evidence.version}` : ""} ${evidence.page ? `· page ${evidence.page}` : ""} · chunk ${evidence.chunkId}`;
           card.append(line);
         }
         host.append(card);
