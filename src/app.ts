@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import { resolve } from "node:path";
 import { env } from "./config/env";
 import { healthRouter } from "./routes/health";
 import { researchRouter } from "./routes/research";
@@ -16,9 +17,16 @@ app.get("/", (_req, res) => {
   res.json({
     name: "LABTRACE API",
     version: "0.2.0",
-    capabilities: ["health", "moss-research-indexing", "moss-evidence-query"]
+    console: "/console/",
+    capabilities: ["health", "moss-research-indexing", "moss-evidence-query", "pdf-ingestion"]
   });
 });
+
+app.use("/console", express.static(resolve(process.cwd(), "public"), {
+  index: "index.html",
+  dotfiles: "deny",
+  fallthrough: true
+}));
 
 app.use("/health", healthRouter);
 app.use("/api/v1/research", researchRouter);
