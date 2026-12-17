@@ -4,7 +4,12 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CORS_ORIGIN: z.string().url().default("http://localhost:3000")
+  CORS_ORIGIN: z.string().url().default("http://localhost:3000"),
+  MOSS_PROJECT_ID: z.string().optional(),
+  MOSS_PROJECT_KEY: z.string().optional(),
+  MOSS_INDEX_NAME: z.string().min(1).max(80).default("labtrace-research-v1"),
+  MOSS_MODEL: z.string().min(1).default("moss/fastlane-1"),
+  LABTRACE_ADMIN_TOKEN: z.string().optional()
 });
 
 const parsed = schema.safeParse(process.env);
@@ -14,3 +19,7 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+
+export function hasMossCredentials(): boolean {
+  return Boolean(env.MOSS_PROJECT_ID?.trim() && env.MOSS_PROJECT_KEY?.trim());
+}
