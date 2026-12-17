@@ -17,7 +17,7 @@ import { databaseConfigured, pool } from "./pool";
 import type { PreparedPdf } from "../services/pdf-ingestion";
 
 const dbDescribe = databaseConfigured ? describe : describe.skip;
-const createdSources: string[] = [];
+const createdSources: Array<Awaited<ReturnType<typeof persistPdfSource>>> = [];
 const createdFindings: string[] = [];
 const createdExperiments: string[] = [];
 const createdEntities: string[] = [];
@@ -65,8 +65,8 @@ dbDescribe("PostgreSQL research repository", () => {
       }]
     };
 
-    createdSources.push(sourceKey);
-    await persistPdfSource(prepared, "labtrace-db-test.pdf", 2048);
+    const persisted = await persistPdfSource(prepared, "labtrace-db-test.pdf", 2048);
+    createdSources.push(persisted);
 
     const sources = await listPdfSources();
     expect(sources.some((source) => source.id === sourceKey && source.chunkCount === 1)).toBe(true);
