@@ -1,56 +1,84 @@
 # LABTRACE
 ### Evidence-aware research intelligence
 
-LABTRACE turns research papers, experiment records, datasets and lab notes into a traceable research workspace. It is designed to answer research questions with evidence, preserve uncertainty and make it possible to inspect where every claim came from.
+LABTRACE turns research papers, experiment records, datasets and lab notes into a traceable research workspace. It preserves uncertainty and lets researchers inspect the sources behind generated answers.
 
-> Status: foundation scaffold. Database ingestion, retrieval, evaluation and live Moss inference are not yet implemented.
+> Current status: API foundation and protected Moss indexing/query vertical slice are in the repository. A live Moss request still requires server-side credentials and must be smoke-tested in the deployment environment.
 
-## Product principles
-- **Evidence before fluency:** generated answers must be supported by retrievable source passages.
-- **Traceable claims:** preserve document, page/section, version and chunk provenance.
-- **Uncertainty is data:** distinguish supported, contradicted, inconclusive and unknown findings.
-- **Negative knowledge matters:** failed and inconclusive experiments remain searchable.
-- **No fabricated citations:** citations are resolved from stored evidence, never invented by the model.
-- **Provider independence:** inference is accessed through a typed adapter; provider credentials stay server-side.
+## Core principles
+- Evidence before fluency: factual answers must use retrieved source passages.
+- Traceable claims: preserve source ID, title, page and version metadata.
+- Uncertainty is data: distinguish supported, contradicted, inconclusive and unknown.
+- Negative knowledge matters: failed and inconclusive experiments remain searchable.
+- No fabricated citations: model-generated citation labels are checked against retrieved records.
+- Provider credentials stay server-side.
 
-## Initial stack
+## Stack
 - Node.js + TypeScript + Express
-- PostgreSQL + pgvector (planned)
-- Redis + BullMQ (planned for ingestion jobs)
-- Object storage for source files (planned)
-- Moss Inference adapter (pending verified API contract)
+- Moss JavaScript SDK: `@moss-js/moss` (MossClient retrieval + MossInference)
+- PostgreSQL + pgvector (relational research records planned)
+- Redis + BullMQ (asynchronous ingestion planned)
+- Object storage for original research sources (planned)
 
-## Getting started
-1. Install Node.js 20 or newer.
-2. Copy `.env.example` to `.env` and set required values.
-3. Run `npm install`.
-4. Run `npm run dev`.
-5. Check `GET /health`.
+## Quick start
+1. Install Node.js 20.9+.
+2. Copy `.env.example` to `.env`.
+3. Set `MOSS_PROJECT_ID`, `MOSS_PROJECT_KEY`, and a strong `LABTRACE_ADMIN_TOKEN`.
+4. Run `npm install`.
+5. Run `npm run dev`.
+6. Check `GET /health` and `GET /api/v1/research/status`.
 
-## Commands
-- `npm run dev` — local development
-- `npm run build` — TypeScript build
-- `npm start` — run compiled server
-- `npm test` — test suite
+Never commit `.env` or put project credentials in frontend code, issue text or logs.
 
-## Current API
-- `GET /health` — process liveness and service identity
+## Research API
+All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`.
 
-## Roadmap
-1. Foundation, configuration and test harness
-2. PostgreSQL schema, migrations and workspace model
-3. Document upload, parsing and provenance-aware chunking
-4. Hybrid retrieval (lexical + vector) and reranking
-5. Evidence packs, claim-level citations and abstention
-6. Research graph and contradiction / uncertainty tracking
-7. Moss inference adapter after endpoint, auth and request/response schema verification
-8. Evaluation corpus and reproducible benchmark report
+### Create an index with initial documents
+`POST /api/v1/research/index`
 
-## Security
-Never commit `.env`, API keys, private papers, participant data or research data. Use synthetic records for demos unless a dataset is explicitly licensed and approved. Treat uploaded documents as untrusted input.
+```json
+{
+  "documents": [
+    {
+      "id": "paper-a-page-3",
+      "text": "A source passage from an AI/ML paper...",
+      "metadata": {
+        "title": "Example Paper A",
+        "page": "3",
+        "source": "https://example.org/paper-a"
+      }
+    }
+  ]
+}
+```
 
-## Scientific integrity
-A valid source link is not proof that a scientific claim is true. LABTRACE records provenance and evidence relationships; it does not certify scientific truth. Benchmark results must be measured and reported with dataset, split, configuration and limitations.
+### Add or update documents
+`POST /api/v1/research/documents`
 
-## License
-License to be selected before public release.
+Uses Moss upsert semantics for the configured index. Each document ID should be stable and source-specific (for example, include document version and chunk ordinal).
+
+### Query evidence and generate an answer
+`POST /api/v1/research/query`
+
+```json
+{ "question": "What does the source report about retrieval quality?", "topK": 6 }
+```
+
+The response includes the generated answer, recognized citation labels, retrieved evidence references, retrieval latency, model ID and a warning when the model does not cite a known label.
+
+### Status
+`GET /api/v1/research/status` reports whether server credentials and bootstrap protection are configured. It does not expose credential values.
+
+## Important limitations
+- These endpoints use a temporary server-to-server bootstrap token, not end-user authentication. Do not expose this API directly to untrusted users; add proper sessions and workspace authorization before public deployment.
+- Moss indexing and inference require configured project credentials and may consume account quota.
+- The current indexing API accepts prepared text chunks; PDF parsing, document upload, immutable source versions and project-level RBAC are future milestones.
+- A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
+- The project has not yet completed live integration testing, a reproducible benchmark or production security review.
+
+## Tests
+- `npm run build`
+- `npm test`
+
+## Research integrity
+Use openly licensed/public research material or data you are authorized to process. Synthetic experiment records must be labelled synthetic and never represented as real findings.
