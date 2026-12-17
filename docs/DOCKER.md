@@ -8,7 +8,7 @@
 Copy `.env.example` to `.env` and fill in:
 - `MOSS_PROJECT_ID`
 - `MOSS_PROJECT_KEY`
-- `LABTRACE_ADMIN_TOKEN` — use a long random value (minimum 32 characters)
+- `LABTRACE_ADMIN_TOKEN` — one-time first-owner bootstrap secret (minimum 32 characters)
 - `POSTGRES_PASSWORD` — use a separate strong random database password
 - `DATABASE_URL` is set by Docker Compose to the internal PostgreSQL service
 
@@ -23,7 +23,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Open the researcher console at http://localhost:4000/console/ and the API health endpoint at http://localhost:4000/health.
+Open the researcher console at http://localhost:4000/console/. On first run, use the one-time bootstrap secret to create the owner account; subsequent visits use the email/password account session. The API liveness endpoint is http://localhost:4000/health and readiness is http://localhost:4000/health/ready.
 
 ## Stop
 ```bash
@@ -36,7 +36,7 @@ docker compose down -v
 ```
 
 ## Database
-Docker Compose starts PostgreSQL with the pgvector extension. The container applies ordered SQL migrations before starting the API. The default workspace is created by migration. The current prototype uses one configured default workspace and a shared bootstrap token; it is not yet multi-user RBAC.
+Docker Compose starts PostgreSQL with the pgvector extension. The container applies ordered SQL migrations before starting the API. The default workspace is created by migration. The current prototype uses one default workspace. The first owner is bootstrapped with `LABTRACE_ADMIN_TOKEN`; normal access uses password login, HttpOnly session cookies, CSRF checks and workspace roles. Invitations, MFA and workspace-administration screens remain future work.
 - The bootstrap bearer token is intended for a single-user/local prototype. Do not expose this setup to the public internet or multi-user research teams.
 - Local volume storage is not a backup or encrypted object-storage service.
 - For a public deployment, add proper user authentication, workspace-level authorization, encrypted persistent object storage, backups, secrets management, request quotas and a security review first.
