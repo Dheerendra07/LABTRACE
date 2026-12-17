@@ -185,6 +185,7 @@ researchRouter.post("/query", requireAdminToken, async (req, res) => {
   } catch (error) {
     handleError(res, error);
   }
+});
 
 async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): Promise<void> {
   if (!req.file) {
@@ -249,5 +250,4 @@ researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => 
   } catch {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
   }
-});
 });
