@@ -28,7 +28,8 @@
     "zod": "^4.6.7",
     "multer": "^2.0.2",
     "pdf-parse": "^2.4.5",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "express-rate-limit": "^8.7.6"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
