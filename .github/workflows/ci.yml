@@ -17,7 +17,6 @@ jobs:
       LABTRACE_WORKSPACE_NAME: LABTRACE CI Workspace
       LABTRACE_ADMIN_TOKEN: ci-test-placeholder-1234567890-abcdefghi
       LABTRACE_ALLOW_BOOTSTRAP_TOKEN: "true"
-      LABTRACE_ALLOW_BOOTSTRAP_TOKEN: "true"
     services:
       postgres:
         image: pgvector/pgvector:pg16
