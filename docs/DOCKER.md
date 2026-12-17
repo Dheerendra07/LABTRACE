@@ -14,6 +14,9 @@ Copy `.env.example` to `.env` and fill in:
 
 Do not commit the real `.env`. Do not paste these values into issues, chat or frontend code.
 
+## Reverse proxy
+For direct local Docker access leave `TRUST_PROXY_HOPS=0`. When placing the API behind a trusted reverse proxy, set it to the exact number of trusted proxy hops. Incorrect values can make client IP rate limiting unreliable or trust spoofable forwarding headers.
+
 ## Start
 ```bash
 docker compose up --build -d
