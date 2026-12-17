@@ -5,6 +5,7 @@ import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { databaseConfigured } from "../db/pool";
+import { verifyRetrievedEvidence } from "../db/research-repository";
 import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource } from "../db/research-repository";
 import {
   addResearchDocuments,
@@ -167,8 +168,21 @@ researchRouter.post("/query", requireAdminToken, async (req, res) => {
       return;
     }
 
-    const generated = await generateResearchAnswer(parsed.data.question, retrieval.documents);
-    const references = buildCitationReferences(retrieval.documents);
+    const verifiedDocuments = await verifyRetrievedEvidence(retrieval.documents);
+    if (verifiedDocuments.length === 0) {
+      res.json({
+        status: "insufficient_evidence",
+        answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
+        citations: [],
+        retrievedEvidence: [],
+        unverifiedResultsDiscarded: retrieval.documents.length,
+        retrievalMs: retrieval.retrievalMs
+      });
+      return;
+    }
+
+    const generated = await generateResearchAnswer(parsed.data.question, verifiedDocuments);
+    const references = buildCitationReferences(verifiedDocuments);
     const citations = extractKnownCitations(generated.answer, references);
     const unknownLabels = unknownCitationLabels(generated.answer, references);
 
@@ -183,6 +197,7 @@ researchRouter.post("/query", requireAdminToken, async (req, res) => {
           : null
       },
       retrievedEvidence: references,
+      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
       retrievalMs: retrieval.retrievalMs,
       model: generated.model,
       requestId: generated.requestId ?? null
