@@ -15,6 +15,10 @@ Both commands make live requests to the configured Moss project and may consume 
 - Recall@5: fraction of expected relevant document IDs found in the top five.
 - MRR: mean reciprocal rank of the first expected relevant document.
 - p50/p95 retrieval latency: percentiles of the SDK-reported retrieval latency.
+- Alpha comparison: keyword-only (`0`), hybrid (`0.65`) and semantic-only (`1.0`) retrieval. The Moss SDK blends intermediate values using Reciprocal Rank Fusion.
+
+## Baseline interpretation
+The experiment is designed to show whether the hybrid configuration improves ranking on this fixed query set relative to keyword-only and semantic-only modes. Do not assume the hybrid mode must win: a valid result may show that a baseline is better for this corpus. Keep the same index, query set, top-k and project settings across comparisons.
 
 ## Limitations
 - The initial seven queries are a small smoke benchmark, not a scientifically representative evaluation.
