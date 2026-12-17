@@ -36,6 +36,7 @@ services:
       MOSS_INDEX_NAME: ${MOSS_INDEX_NAME:-labtrace-research-v1}
       MOSS_MODEL: ${MOSS_MODEL:-moss/fastlane-1}
       LABTRACE_ADMIN_TOKEN: ${LABTRACE_ADMIN_TOKEN:-}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       UPLOAD_DIR: /app/storage/uploads
     volumes:
       - labtrace_uploads:/app/storage/uploads
