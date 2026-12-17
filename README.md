@@ -27,8 +27,12 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 4. Run `npm install`.
 5. Run `npm run dev`.
 6. Check `GET /health` and `GET /api/v1/research/status`.
+7. Open the researcher console at `http://localhost:4000/console/`.
 
 Never commit `.env` or put project credentials in frontend code, issue text or logs.
+
+## Research console
+Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
 
 ## Research API
 All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`.
