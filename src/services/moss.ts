@@ -50,7 +50,16 @@ function asSdkDocuments(documents: ResearchDocumentInput[]): DocumentInfo[] {
 
 export async function createResearchIndex(documents: ResearchDocumentInput[]): Promise<void> {
   const client = getSearchClient();
-  await client.createIndex(env.MOSS_INDEX_NAME, asSdkDocuments(documents));
+  const sdkDocuments = asSdkDocuments(documents);
+  try {
+    await client.createIndex(env.MOSS_INDEX_NAME, sdkDocuments);
+  } catch (error) {
+    const candidate = error as { status?: number; message?: string };
+    const message = candidate.message ?? "";
+    const indexAlreadyExists = candidate.status === 409 || /already exists|index exists|conflict/i.test(message);
+    if (!indexAlreadyExists) throw error;
+    await client.addDocs(env.MOSS_INDEX_NAME, sdkDocuments, { upsert: true });
+  }
   indexLoad = undefined;
 }
 
