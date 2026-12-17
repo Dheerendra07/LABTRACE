@@ -1,0 +1,43 @@
+import type { RetrievedDocument } from "../services/moss";
+
+export interface CitationReference {
+  label: string;
+  sourceId: string;
+  title: string;
+  page?: string;
+  score: number;
+}
+
+export function buildCitationReferences(documents: RetrievedDocument[]): CitationReference[] {
+  return documents.map((document, index) => ({
+    label: `E${index + 1}`,
+    sourceId: document.id,
+    title: document.metadata?.title ?? document.id,
+    page: document.metadata?.page,
+    score: document.score
+  }));
+}
+
+export function extractKnownCitations(
+  answer: string,
+  references: CitationReference[]
+): CitationReference[] {
+  const available = new Map(references.map((reference) => [reference.label, reference]));
+  const labels = new Set<string>();
+  for (const match of answer.matchAll(/\[(E\d+)\]/g)) {
+    if (match[1] && available.has(match[1])) labels.add(match[1]);
+  }
+  return [...labels].map((label) => available.get(label)!);
+}
+
+export function unknownCitationLabels(
+  answer: string,
+  references: CitationReference[]
+): string[] {
+  const available = new Set(references.map((reference) => reference.label));
+  const unknown = new Set<string>();
+  for (const match of answer.matchAll(/\[(E\d+)\]/g)) {
+    if (match[1] && !available.has(match[1])) unknown.add(match[1]);
+  }
+  return [...unknown];
+}
