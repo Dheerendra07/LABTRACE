@@ -1,0 +1,52 @@
+[
+  {
+    "id": "Q1",
+    "question": "What happened when the embedding model version changed during experiment R-14?",
+    "expectedDocumentIds": [
+      "syn-exp-r14-001",
+      "syn-decision-r14-002"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "Which experiment was marked inconclusive because its dataset version and preprocessing script were missing?",
+    "expectedDocumentIds": [
+      "syn-negative-missing-version-003"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "Which provenance fields should be captured for a reproducible retrieval benchmark?",
+    "expectedDocumentIds": [
+      "syn-protocol-provenance-004"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "Why did the team select 768-token chunks with 96-token overlap?",
+    "expectedDocumentIds": [
+      "syn-decision-chunk-size-005"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "What evidence contradicts the statement that larger chunks always improve retrieval?",
+    "expectedDocumentIds": [
+      "syn-contradiction-chunks-006"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "Why can vector-only retrieval miss exact experiment identifiers?",
+    "expectedDocumentIds": [
+      "syn-baseline-vector-007"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "Was R-09 proof that the research method failed?",
+    "expectedDocumentIds": [
+      "syn-negative-repeat-008"
+    ]
+  }
+]
