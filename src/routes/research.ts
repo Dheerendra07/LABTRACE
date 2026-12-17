@@ -1,11 +1,11 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { timingSafeEqual } from "node:crypto";
 import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
 import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { requireResearcherRole, requireSession } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
   addResearchDocuments,
@@ -54,29 +54,6 @@ function receivePdf(req: Request, res: Response, next: NextFunction): void {
   });
 }
 
-function safeTokenEquals(provided: string, expected: string): boolean {
-  const left = Buffer.from(provided);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
-function requireAdminToken(req: Request, res: Response, next: NextFunction): void {
-  const expected = env.LABTRACE_ADMIN_TOKEN;
-  if (!expected || expected.length < 32) {
-    res.status(503).json({
-      error: { code: "ADMIN_TOKEN_NOT_CONFIGURED", message: "Bootstrap API is disabled until LABTRACE_ADMIN_TOKEN is configured." }
-    });
-    return;
-  }
-
-  const authorization = req.header("authorization") ?? "";
-  const provided = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!safeTokenEquals(provided, expected)) {
-    res.status(401).json({ error: { code: "UNAUTHORIZED", message: "A valid bearer token is required." } });
-    return;
-  }
-  next();
-}
 
 const metadataSchema = z.record(z.string(), z.string().max(200));
 const documentSchema = z.object({
@@ -123,7 +100,7 @@ researchRouter.get("/status", async (_req, res) => {
   });
 });
 
-researchRouter.post("/index", requireAdminToken, async (req, res) => {
+researchRouter.post("/index", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = documentsSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid documents.");
 
@@ -139,7 +116,7 @@ researchRouter.post("/index", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/documents", requireAdminToken, async (req, res) => {
+researchRouter.post("/documents", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = documentsSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid documents.");
 
@@ -155,7 +132,7 @@ researchRouter.post("/documents", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (req, res) => {
+researchRouter.post("/query", requireSession, inferenceRateLimiter, async (req, res) => {
   const parsed = querySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
 
@@ -307,15 +284,15 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
   }
 }
 
-researchRouter.post("/index/pdf", requireAdminToken, uploadRateLimiter, receivePdf, (req, res) => {
+researchRouter.post("/index/pdf", requireSession, requireResearcherRole, uploadRateLimiter, receivePdf, (req, res) => {
   void ingestPdf(req, res, "create");
 });
 
-researchRouter.post("/documents/pdf", requireAdminToken, uploadRateLimiter, receivePdf, (req, res) => {
+researchRouter.post("/documents/pdf", requireSession, requireResearcherRole, uploadRateLimiter, receivePdf, (req, res) => {
   void ingestPdf(req, res, "add");
 });
 
-researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => {
+researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
   const sourceKey = req.params.sourceKey;
   if (typeof sourceKey !== "string" || !/^[0-9a-f-]{36}$/i.test(sourceKey)) {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
@@ -360,7 +337,7 @@ const relationSchema = z.object({
   confidence: z.number().min(0).max(1).optional()
 }).strict();
 
-researchRouter.get("/documents", requireAdminToken, async (_req, res) => {
+researchRouter.get("/documents", requireSession, async (_req, res) => {
   try {
     res.json({ documents: await listPdfSources() });
   } catch (error) {
@@ -368,7 +345,7 @@ researchRouter.get("/documents", requireAdminToken, async (_req, res) => {
   }
 });
 
-researchRouter.get("/experiments", requireAdminToken, async (_req, res) => {
+researchRouter.get("/experiments", requireSession, async (_req, res) => {
   try {
     res.json({ experiments: await listExperiments() });
   } catch (error) {
@@ -376,7 +353,7 @@ researchRouter.get("/experiments", requireAdminToken, async (_req, res) => {
   }
 });
 
-researchRouter.post("/experiments", requireAdminToken, async (req, res) => {
+researchRouter.post("/experiments", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = experimentSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
   try {
@@ -387,7 +364,7 @@ researchRouter.post("/experiments", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/entities", requireAdminToken, async (req, res) => {
+researchRouter.post("/entities", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = entitySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
   try {
@@ -398,7 +375,7 @@ researchRouter.post("/entities", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/relationships", requireAdminToken, async (req, res) => {
+researchRouter.post("/relationships", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = relationSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid relationship.");
   if (parsed.data.sourceEntityId === parsed.data.targetEntityId) {
@@ -412,7 +389,7 @@ researchRouter.post("/relationships", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.get("/graph", requireAdminToken, async (_req, res) => {
+researchRouter.get("/graph", requireSession, async (_req, res) => {
   try {
     res.json(await getResearchGraph());
   } catch (error) {
@@ -431,7 +408,7 @@ const findingSchema = z.object({
   }).strict()).min(1).max(30)
 }).strict();
 
-researchRouter.get("/findings", requireAdminToken, async (_req, res) => {
+researchRouter.get("/findings", requireSession, async (_req, res) => {
   try {
     res.json({ findings: await listFindings() });
   } catch (error) {
@@ -439,7 +416,7 @@ researchRouter.get("/findings", requireAdminToken, async (_req, res) => {
   }
 });
 
-researchRouter.post("/findings", requireAdminToken, async (req, res) => {
+researchRouter.post("/findings", requireSession, requireResearcherRole, async (req, res) => {
   const parsed = findingSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
   try {
@@ -450,7 +427,7 @@ researchRouter.post("/findings", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, async (req, res) => {
+researchRouter.post("/query/stream", requireSession, inferenceRateLimiter, async (req, res) => {
   const parsed = querySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
 
