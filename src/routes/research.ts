@@ -5,7 +5,7 @@ import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
   addResearchDocuments,
@@ -214,6 +214,21 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     return;
   }
 
+  const requestedDocumentId = typeof req.body?.documentId === "string" && req.body.documentId.trim()
+    ? req.body.documentId.trim()
+    : undefined;
+  if (requestedDocumentId) {
+    const parsedId = z.string().uuid().safeParse(requestedDocumentId);
+    if (!parsedId.success) {
+      res.status(400).json({ error: { code: "INVALID_DOCUMENT_ID", message: "documentId must be a valid UUID." } });
+      return;
+    }
+    if (mode === "create") {
+      res.status(400).json({ error: { code: "VERSION_REQUIRES_EXISTING_INDEX", message: "Select 'Add to existing index' to create a new version of an existing document." } });
+      return;
+    }
+  }
+
   if (!databaseConfigured) {
     res.status(503).json({ error: { code: "DATABASE_NOT_CONFIGURED", message: "Configure DATABASE_URL and run npm run db:migrate before PDF ingestion." } });
     return;
@@ -228,15 +243,21 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     return;
   }
 
+  let persisted: Awaited<ReturnType<typeof persistPdfSource>> | undefined;
   try {
     await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
     try {
-      await persistPdfSource(prepared, req.file.originalname, req.file.buffer.length);
+      persisted = await persistPdfSource(
+        prepared,
+        req.file.originalname,
+        req.file.buffer.length,
+        requestedDocumentId
+      );
       if (mode === "create") await createResearchIndex(prepared.documents);
       else await addResearchDocuments(prepared.documents);
     } catch (error) {
       await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
-      await deletePdfSource(prepared.sourceKey).catch(() => undefined);
+      if (persisted) await deletePdfSource(persisted).catch(() => undefined);
       throw error;
     }
 
@@ -244,7 +265,10 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
       status: mode === "create" ? "indexed" : "accepted",
       index: env.MOSS_INDEX_NAME,
       source: {
-        id: prepared.sourceKey,
+        id: persisted.documentId,
+        sourceKey: persisted.sourceKey,
+        versionId: persisted.versionId,
+        version: persisted.versionNumber,
         title: prepared.title,
         fileName: req.file.originalname,
         sha256: prepared.sha256,
@@ -269,11 +293,16 @@ researchRouter.post("/documents/pdf", requireAdminToken, uploadRateLimiter, rece
 
 researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => {
   const sourceKey = req.params.sourceKey;
-  if (typeof sourceKey !== "string") {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+  if (typeof sourceKey !== "string" || !/^[0-9a-f-]{36}$/i.test(sourceKey)) {
+    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
     return;
   }
   try {
+    const registered = await getPdfVersionBySourceKey(sourceKey);
+    if (!registered) {
+      res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
+      return;
+    }
     const filePath = getOriginalPdfPath(sourceKey);
     await access(filePath);
     res.type("application/pdf");
