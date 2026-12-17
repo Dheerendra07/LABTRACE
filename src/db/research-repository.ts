@@ -511,9 +511,7 @@ export async function retrieveDatabaseEvidence(
               ) AS score
        FROM experiments e
        WHERE e.workspace_id = $2
-         AND to_tsvector('english', concat_ws(' ', e.title, e.hypothesis,
-           e.method_summary, e.outcome_status, e.metrics::text, e.environment::text))
-           @@ websearch_to_tsquery('english', $1)
+         AND e.search_vector @@ websearch_to_tsquery('english', $1)
        ORDER BY score DESC, e.created_at DESC
        LIMIT $3`,
       [query, workspaceId, topK]
