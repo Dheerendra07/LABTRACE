@@ -42,3 +42,10 @@ export const uploadRateLimiter = createRateLimiter(
   "UPLOAD_RATE_LIMITED",
   "Upload limit reached. Please retry later."
 );
+
+export const authRateLimiter = createRateLimiter(
+  8,
+  15 * 60 * 1000,
+  "AUTH_RATE_LIMITED",
+  "Too many sign-in attempts. Wait before trying again."
+);
