@@ -66,12 +66,12 @@
           <div class="upload-controls">
             <label class="field-label" for="uploadMode">INDEX ACTION</label>
             <select id="uploadMode">
-              <option value="create">Create a new research index</option>
+              <option value="create">Initialize or add a new paper</option>
               <option value="add">Add to the existing index</option>
             </select>
             <label class="field-label" for="existingDocumentId">OPTIONAL — ADD A NEW VERSION TO AN EXISTING PAPER</label>
             <input id="existingDocumentId" class="document-version-input" inputmode="text" autocomplete="off" spellcheck="false" placeholder="Choose “Use as next version” from Source Library">
-            <small class="micro-copy">Leave blank for a new document. Version uploads are added to the same logical paper and keep older versions.</small>
+            <small class="micro-copy">The first upload initializes the index; later papers are appended. Version uploads keep earlier revisions searchable.</small>
             <button class="primary-button" id="uploadButton" disabled>Process research PDF <span>↗</span></button>
             <p class="micro-copy">Original PDF is stored by the API. Extracted page chunks are sent to the configured Moss index.</p>
           </div>
