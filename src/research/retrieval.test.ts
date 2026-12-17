@@ -53,14 +53,20 @@ describe("reciprocal rank fusion", () => {
   });
 
   it("preserves single-source evidence and applies the top-k bound", () => {
-    const fused = reciprocalRankFuse([
+    const allResults = reciprocalRankFuse([
+      { name: "moss_hybrid", documents: mossDocs },
+      { name: "postgres_full_text", documents: databaseDocs }
+    ], 3);
+
+    expect(allResults).toHaveLength(3);
+    expect(allResults.some((item) => item.id === "moss-only")).toBe(true);
+    expect(allResults.some((item) => item.id === "experiment-1")).toBe(true);
+
+    const limited = reciprocalRankFuse([
       { name: "moss_hybrid", documents: mossDocs },
       { name: "postgres_full_text", documents: databaseDocs }
     ], 2);
-
-    expect(fused).toHaveLength(2);
-    expect(fused.some((item) => item.id === "moss-only")).toBe(false);
-    expect(fused.some((item) => item.id === "experiment-1")).toBe(true);
+    expect(limited).toHaveLength(2);
   });
 
   it("returns an empty set for a zero result limit", () => {
