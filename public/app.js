@@ -13,15 +13,38 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 3500);
   };
+  function readCookie(name) {
+    for (const part of document.cookie.split(";")) {
+      const separator = part.indexOf("=");
+      if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+      try { return decodeURIComponent(part.slice(separator + 1).trim()); } catch { return ""; }
+    }
+    return "";
+  }
+
   const api = async (path, options = {}) => {
     const headers = new Headers(options.headers || {});
-    if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-    const response = await fetch(path, { ...options, headers });
+    const method = (options.method || "GET").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const csrf = readCookie("labtrace_csrf");
+      if (csrf && !headers.has("X-Labtrace-CSRF")) headers.set("X-Labtrace-CSRF", csrf);
+    }
+    const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
     const type = response.headers.get("content-type") || "";
     const payload = type.includes("application/json") ? await response.json() : await response.text();
-    if (!response.ok) throw new Error(payload?.error?.message || `Request failed (${response.status})`);
+    if (!response.ok) throw new Error(payload?.error?.message || "Request failed (" + response.status + ")");
     return payload;
   };
+
+  function setAuthenticated(user) {
+    authenticated = Boolean(user);
+    currentUser = user || null;
+    $("uploadButton").disabled = !authenticated || !selectedFile;
+    $("accessValue").textContent = authenticated
+      ? currentUser.displayName + " · " + currentUser.role.toUpperCase()
+      : authStatus.bootstrapRequired ? "Owner setup required" : "Sign-in required";
+    $("saveAnswerFinding").disabled = !authenticated;
+  }
   const setBusy = (button, busy, label) => {
     button.disabled = busy;
     button.dataset.original = button.dataset.original || button.textContent;
@@ -30,20 +53,30 @@
 
   async function refreshStatus() {
     try {
-      const state = await api("/api/v1/research/status");
+      const results = await Promise.all([
+        api("/api/v1/research/status"),
+        api("/api/v1/auth/status")
+      ]);
+      const state = results[0];
+      authStatus = results[1];
+      let user = null;
+      try {
+        const session = await api("/api/v1/auth/me");
+        if (session.authenticated) user = session.user;
+      } catch { user = null; }
+      setAuthenticated(user);
       $("apiStatus").classList.toggle("offline", false);
       $("apiStatus").innerHTML = "<i></i> API ONLINE";
       $("providerValue").textContent = "Moss";
       $("providerDetail").textContent = state.mossConfigured ? "Credentials configured" : "Server credentials missing";
       $("indexValue").textContent = state.indexName;
-      $("accessValue").textContent = accessToken ? "Token supplied" : "Token required";
       $("databaseValue").textContent = state.databaseConnected ? "Connected" : "Unavailable";
       $("databaseDetail").textContent = state.databaseConnected ? "PostgreSQL is reachable" : state.databaseConfigured ? "Configured but not reachable" : "DATABASE_URL is missing";
     } catch (error) {
       $("apiStatus").classList.add("offline");
       $("apiStatus").textContent = "API UNAVAILABLE";
       $("providerDetail").textContent = "Start the LABTRACE API server";
-      $("accessValue").textContent = "Not connected";
+      setAuthenticated(null);
       toast(error.message);
     }
   }
@@ -60,7 +93,7 @@
     }
     selectedFile = file;
     $("fileName").textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB`;
-    $("uploadButton").disabled = !accessToken;
+    $("uploadButton").disabled = !authenticated;
   }
 
   function renderEvidence(items) {
