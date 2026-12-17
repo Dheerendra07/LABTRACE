@@ -1,0 +1,122 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import {
+  createExperiment,
+  createFinding,
+  createResearchEntity,
+  createResearchRelation,
+  deletePdfSource,
+  getResearchGraph,
+  listExperiments,
+  listFindings,
+  listPdfSources,
+  persistPdfSource
+} from "./research-repository";
+import { databaseConfigured, pool } from "./pool";
+import type { PreparedPdf } from "../services/pdf-ingestion";
+
+const dbDescribe = databaseConfigured ? describe : describe.skip;
+const createdSources: string[] = [];
+const createdFindings: string[] = [];
+const createdExperiments: string[] = [];
+const createdEntities: string[] = [];
+
+dbDescribe("PostgreSQL research repository", () => {
+  afterAll(async () => {
+    if (!pool) return;
+    for (const id of createdFindings) {
+      await pool.query("DELETE FROM findings WHERE id = $1", [id]);
+    }
+    for (const id of createdExperiments) {
+      await pool.query("DELETE FROM experiments WHERE id = $1", [id]);
+    }
+    for (const id of createdEntities) {
+      await pool.query("DELETE FROM research_entities WHERE id = $1", [id]);
+    }
+    for (const id of createdSources) {
+      await deletePdfSource(id);
+    }
+  });
+
+  it("persists source versions, page chunks, and evidence-linked findings", async () => {
+    const sourceKey = randomUUID();
+    const versionId = randomUUID();
+    const chunkId = randomUUID();
+    const hash = "a".repeat(64);
+    const prepared: PreparedPdf = {
+      sourceKey,
+      versionId,
+      sha256: hash,
+      title: "LABTRACE DB integration test",
+      pageCount: 1,
+      indexedPageCount: 1,
+      documents: [{
+        id: chunkId,
+        text: "This synthetic passage records a retrieval experiment outcome for database integration testing.",
+        metadata: {
+          title: "LABTRACE DB integration test",
+          page: "1",
+          source_sha256: hash,
+          content_sha256: "b".repeat(64)
+        }
+      }]
+    };
+
+    createdSources.push(sourceKey);
+    await persistPdfSource(prepared, "labtrace-db-test.pdf", 2048);
+
+    const sources = await listPdfSources();
+    expect(sources.some((source) => source.id === sourceKey && source.chunkCount === 1)).toBe(true);
+
+    const finding = await createFinding({
+      statement: "The synthetic test passage records a retrieval experiment outcome.",
+      status: "inconclusive",
+      sourceKind: "paper",
+      evidence: [{ chunkId, evidenceRole: "context", note: "Synthetic database integration test." }]
+    });
+    createdFindings.push(finding.id);
+
+    const findings = await listFindings() as Array<{ id: string; evidence: Array<{ chunkId: string }> }>;
+    const saved = findings.find((item) => item.id === finding.id);
+    expect(saved?.evidence[0]?.chunkId).toBe(chunkId);
+  });
+
+  it("persists experiment outcomes including inconclusive", async () => {
+    const title = `LABTRACE integration ${randomUUID()}`;
+    const experiment = await createExperiment({
+      title,
+      outcomeStatus: "inconclusive",
+      hypothesis: "A synthetic test hypothesis.",
+      methodSummary: "A synthetic integration test method.",
+      isSynthetic: true
+    });
+    createdExperiments.push(experiment.id);
+
+    const experiments = await listExperiments() as Array<{ id: string; outcomeStatus: string; isSynthetic: boolean }>;
+    const saved = experiments.find((item) => item.id === experiment.id);
+    expect(saved).toMatchObject({ outcomeStatus: "inconclusive", isSynthetic: true });
+  });
+
+  it("connects graph entities within the default workspace", async () => {
+    const question = await createResearchEntity({
+      entityType: "question",
+      name: `Synthetic question ${randomUUID()}`
+    });
+    const method = await createResearchEntity({
+      entityType: "method",
+      name: `Synthetic method ${randomUUID()}`
+    });
+    createdEntities.push(question.id, method.id);
+
+    await createResearchRelation({
+      sourceEntityId: question.id,
+      targetEntityId: method.id,
+      relationType: "TESTED_BY",
+      confidence: 0.9
+    });
+
+    const graph = await getResearchGraph();
+    expect(graph.nodes.some((node) => (node as { id: string }).id === question.id)).toBe(true);
+    expect(graph.edges.some((edge) => (edge as { sourceEntityId: string }).sourceEntityId === question.id)).toBe(true);
+  });
+});
