@@ -36,7 +36,7 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 Never commit `.env` or put project credentials in frontend code, issue text or logs.
 
 ## Research console
-Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. Retrieval combines Moss hybrid search with PostgreSQL full-text search over source chunks, experiments and saved findings using Reciprocal Rank Fusion. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
+Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. Retrieval combines Moss hybrid search with PostgreSQL full-text search over source chunks, experiments, saved findings and research graph entities using Reciprocal Rank Fusion. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
 
 ## Research API
 All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`.
