@@ -77,6 +77,12 @@ dbDescribe("PostgreSQL research repository", () => {
         metadata: { title: "Untrusted Moss title", page: "999", source_key: "forged-source-key" }
       },
       {
+        id: chunkId,
+        text: "This text does not match the stored source checksum and must be rejected.",
+        score: 0.95,
+        metadata: { title: "Tampered index passage" }
+      },
+      {
         id: "synthetic-demo-document",
         text: "Explicitly synthetic demo evidence.",
         score: 0.8,
