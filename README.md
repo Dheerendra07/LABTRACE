@@ -25,9 +25,11 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 2. Copy `.env.example` to `.env`.
 3. Set `MOSS_PROJECT_ID`, `MOSS_PROJECT_KEY`, and a strong `LABTRACE_ADMIN_TOKEN`.
 4. Run `npm install`.
-5. Run `npm run dev`.
-6. Check `GET /health` and `GET /api/v1/research/status`.
-7. Open the researcher console at `http://localhost:4000/console/`.
+5. Start PostgreSQL with pgvector and set `DATABASE_URL`.
+6. Run `npm run db:migrate:dev` to apply migrations.
+7. Run `npm run dev`.
+8. Check `GET /health` and `GET /api/v1/research/status`.
+9. Open the researcher console at `http://localhost:4000/console/`.
 
 Never commit `.env` or put project credentials in frontend code, issue text or logs.
 
@@ -77,6 +79,12 @@ Uses Moss upsert semantics for the configured index. Each document ID should be 
 ```
 
 The response includes the generated answer, recognized citation labels, retrieved evidence references, retrieval latency, model ID and a warning when the model does not cite a known label.
+
+### Research memory APIs
+- `GET /api/v1/research/documents` — list persisted PDF sources and indexed chunks.
+- `GET /api/v1/research/experiments`, `POST /api/v1/research/experiments` — record and list outcomes.
+- `POST /api/v1/research/entities`, `POST /api/v1/research/relationships`, `GET /api/v1/research/graph` — build and inspect the research graph.
+- `GET /api/v1/research/findings`, `POST /api/v1/research/findings` — store claims linked to exact evidence chunk UUIDs.
 
 ### Status
 `GET /api/v1/research/status` reports whether server credentials and bootstrap protection are configured. It does not expose credential values.
