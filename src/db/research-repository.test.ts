@@ -10,7 +10,8 @@ import {
   listExperiments,
   listFindings,
   listPdfSources,
-  persistPdfSource
+  persistPdfSource,
+  verifyRetrievedEvidence
 } from "./research-repository";
 import { databaseConfigured, pool } from "./pool";
 import type { PreparedPdf } from "../services/pdf-ingestion";
@@ -67,6 +68,35 @@ dbDescribe("PostgreSQL research repository", () => {
 
     const sources = await listPdfSources();
     expect(sources.some((source) => source.id === sourceKey && source.chunkCount === 1)).toBe(true);
+
+    const verified = await verifyRetrievedEvidence([
+      {
+        id: chunkId,
+        text: prepared.documents[0]!.text,
+        score: 0.91,
+        metadata: { title: "Untrusted Moss title", page: "999", source_key: "forged-source-key" }
+      },
+      {
+        id: "synthetic-demo-document",
+        text: "Explicitly synthetic demo evidence.",
+        score: 0.8,
+        metadata: { title: "Synthetic fixture", is_synthetic: "true" }
+      },
+      {
+        id: "unregistered-document",
+        text: "This item has no trusted provenance.",
+        score: 0.7,
+        metadata: { title: "Unregistered source" }
+      }
+    ]);
+    expect(verified).toHaveLength(2);
+    expect(verified.find((item) => item.id === chunkId)?.metadata).toMatchObject({
+      title: "LABTRACE DB integration test",
+      page: "1",
+      source_key: sourceKey,
+      provenance_status: "database_verified"
+    });
+    expect(verified.some((item) => item.id === "unregistered-document")).toBe(false);
 
     const finding = await createFinding({
       statement: "The synthetic test passage records a retrieval experiment outcome.",
