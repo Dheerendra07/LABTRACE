@@ -1,0 +1,38 @@
+-- Generated full-text vectors and GIN indexes for canonical PostgreSQL RAG.
+-- Keep these vectors derived from canonical text columns; do not accept client-supplied search vectors.
+
+ALTER TABLE document_chunks
+  ADD COLUMN search_vector tsvector
+  GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
+
+ALTER TABLE experiments
+  ADD COLUMN search_vector tsvector
+  GENERATED ALWAYS AS (
+    to_tsvector(
+      'english',
+      concat_ws(
+        ' ',
+        title,
+        hypothesis,
+        method_summary,
+        outcome_status,
+        metrics::text,
+        environment::text
+      )
+    )
+  ) STORED;
+
+ALTER TABLE findings
+  ADD COLUMN search_vector tsvector
+  GENERATED ALWAYS AS (
+    to_tsvector('english', concat_ws(' ', statement, status, source_kind))
+  ) STORED;
+
+CREATE INDEX document_chunks_search_gin_idx
+  ON document_chunks USING GIN (search_vector);
+
+CREATE INDEX experiments_search_gin_idx
+  ON experiments USING GIN (search_vector);
+
+CREATE INDEX findings_search_gin_idx
+  ON findings USING GIN (search_vector);
