@@ -488,7 +488,7 @@ export async function retrieveDatabaseEvidence(
               dv.storage_key, dv.sha256 AS document_sha256,
               dv.version_number, dc.page_start, dc.content_sha256,
               ts_rank_cd(
-                to_tsvector('english', dc.content),
+                dc.search_vector,
                 websearch_to_tsquery('english', $1)
               ) AS score
        FROM document_chunks dc
@@ -497,7 +497,7 @@ export async function retrieveDatabaseEvidence(
        JOIN documents d
          ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
        WHERE dc.workspace_id = $2
-         AND to_tsvector('english', dc.content) @@ websearch_to_tsquery('english', $1)
+         AND dc.search_vector @@ websearch_to_tsquery('english', $1)
        ORDER BY score DESC, dc.created_at DESC
        LIMIT $3`,
       [query, workspaceId, topK]
@@ -506,8 +506,7 @@ export async function retrieveDatabaseEvidence(
       `SELECT e.id, e.title, e.hypothesis, e.method_summary, e.outcome_status,
               e.metrics, e.environment, e.is_synthetic,
               ts_rank_cd(
-                to_tsvector('english', concat_ws(' ', e.title, e.hypothesis,
-                  e.method_summary, e.outcome_status, e.metrics::text, e.environment::text)),
+                e.search_vector,
                 websearch_to_tsquery('english', $1)
               ) AS score
        FROM experiments e
@@ -522,12 +521,12 @@ export async function retrieveDatabaseEvidence(
     db.query<FindingEvidenceRow & { score: number }>(
       `SELECT f.id, f.statement, f.status, f.source_kind,
               ts_rank_cd(
-                to_tsvector('english', concat_ws(' ', f.statement, f.status, f.source_kind)),
+                f.search_vector,
                 websearch_to_tsquery('english', $1)
               ) AS score
        FROM findings f
        WHERE f.workspace_id = $2
-         AND to_tsvector('english', concat_ws(' ', f.statement, f.status, f.source_kind))
+         AND f.search_vector
              @@ websearch_to_tsquery('english', $1)
        ORDER BY score DESC, f.created_at DESC
        LIMIT $3`,
