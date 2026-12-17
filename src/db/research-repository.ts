@@ -438,13 +438,14 @@ export async function verifyRetrievedEvidence<T extends {
     document_id: string;
     title: string;
     file_name: string;
+    storage_key: string;
     sha256: string;
     version_number: number;
     page_start: number | null;
     content_sha256: string;
   }>(
     `SELECT dc.id AS chunk_id, d.id AS document_id, d.title,
-            dv.source_file_name AS file_name, dv.sha256,
+            dv.source_file_name AS file_name, dv.storage_key, dv.sha256,
             dv.version_number, dc.page_start, dc.content_sha256
      FROM document_chunks dc
      JOIN document_versions dv
@@ -470,7 +471,8 @@ export async function verifyRetrievedEvidence<T extends {
         ...(item.metadata ?? {}),
         title: source.title,
         page: source.page_start === null ? "" : String(source.page_start),
-        source_key: source.document_id,
+        source_key: source.storage_key.slice(0, -4),
+        source_document_id: source.document_id,
         original_file_name: source.file_name,
         source_sha256: source.sha256,
         source_version: String(source.version_number),
