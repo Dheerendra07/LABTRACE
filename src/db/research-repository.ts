@@ -186,7 +186,7 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     chunk_count: string;
     ingested_at: Date;
   }>(
-    \`SELECT d.id, regexp_replace(dv.storage_key, '\\.pdf$', '') AS source_key,
+    \`SELECT d.id, left(dv.storage_key, length(dv.storage_key) - 4) AS source_key,
             dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
             dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
