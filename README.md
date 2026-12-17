@@ -72,6 +72,11 @@ Original PDF retrieval: `GET /api/v1/research/source/:sourceKey` (same bearer-to
 Uses Moss upsert semantics for the configured index. Each document ID should be stable and source-specific (for example, include document version and chunk ordinal).
 
 ### Query evidence and generate an answer
+- `POST /api/v1/research/query` — non-streaming JSON response.
+- `POST /api/v1/research/query/stream` — Server-Sent Events. Emits `meta`, incremental `delta`, then `complete` with the final citation validation. Client disconnect cancels the Moss stream.
+
+Both routes use the same source-provenance and checksum verification. The researcher console uses the streaming endpoint.
+
 `POST /api/v1/research/query`
 
 ```json
