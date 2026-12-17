@@ -13,7 +13,8 @@ const schema = z.object({
   UPLOAD_DIR: z.string().min(1).default("./storage/uploads"),
   DATABASE_URL: z.string().url().optional(),
   LABTRACE_WORKSPACE_NAME: z.string().min(1).max(160).default("LABTRACE Research Workspace"),
-  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0)
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  LABTRACE_ALLOW_BOOTSTRAP_TOKEN: z.stringbool().default(false)
 });
 
 const parsed = schema.safeParse(process.env);
