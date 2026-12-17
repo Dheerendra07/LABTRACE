@@ -13,9 +13,7 @@ ALTER TABLE experiments
       coalesce(title, '') || ' ' ||
       coalesce(hypothesis, '') || ' ' ||
       coalesce(method_summary, '') || ' ' ||
-      coalesce(outcome_status, '') || ' ' ||
-      coalesce(metrics::text, '') || ' ' ||
-      coalesce(environment::text, '')
+      coalesce(outcome_status, '')
     )
   ) STORED;
 
