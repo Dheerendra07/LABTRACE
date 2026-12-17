@@ -25,7 +25,7 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 ## Quick start
 1. Install Node.js 20.9+.
 2. Copy `.env.example` to `.env`.
-3. Set `MOSS_PROJECT_ID`, `MOSS_PROJECT_KEY`, and a strong `LABTRACE_ADMIN_TOKEN`.
+3. Set `LABTRACE_ADMIN_TOKEN` to a one-time bootstrap secret (at least 32 characters), `POSTGRES_PASSWORD`, and optionally `MOSS_PROJECT_ID` / `MOSS_PROJECT_KEY`.
 4. Run `npm install`.
 5. Start PostgreSQL with pgvector and set `DATABASE_URL`.
 6. Run `npm run db:migrate:dev` to apply migrations.
@@ -35,11 +35,14 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 
 Never commit `.env` or put project credentials in frontend code, issue text or logs.
 
+## Account access
+On first run, open `/console/` and choose the first-owner setup. The one-time `LABTRACE_ADMIN_TOKEN` is exchanged for an owner account; the password is stored as a scrypt hash. Later access uses email/password sign-in and a server-side, revocable seven-day session in an HttpOnly cookie. Mutating browser requests include a CSRF token. Research write APIs require an owner, admin or researcher role; viewers are read-only. The bootstrap token is not used for normal research requests. `LABTRACE_ALLOW_BOOTSTRAP_TOKEN` is a development/CI-only compatibility option and must remain false in production.
+
 ## Research console
-Open `/console/` for the dark research desk. It checks API/Moss status, accepts a per-tab bootstrap token, uploads a PDF to the configured index and submits evidence questions. Retrieval combines Moss hybrid search with PostgreSQL full-text search over source chunks, experiments, saved findings and research graph entities using Reciprocal Rank Fusion. The token is held in JavaScript memory only; it is not persisted in localStorage/sessionStorage. The console does not replace proper user authentication.
+Open `/console/` for the researcher desk. It checks API/Moss status, uploads page-aware PDFs, lets researchers query evidence and manage experiments, findings and graph relationships. Retrieval combines Moss hybrid search with PostgreSQL full-text search across source chunks, experiments, saved findings and graph entities/relationships using Reciprocal Rank Fusion.
 
 ## Research API
-All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`.
+Research-data routes require an authenticated session cookie. The first-owner bootstrap endpoint alone uses `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`; after owner creation, that token is no longer used for normal research access.
 
 ### Create an index with initial documents
 `POST /api/v1/research/index`
@@ -99,11 +102,11 @@ The response includes the generated answer, recognized citation labels, retrieve
 `GET /api/v1/research/status` reports whether server credentials and bootstrap protection are configured. It does not expose credential values.
 
 ## Important limitations
-- These endpoints use a temporary server-to-server bootstrap token, not end-user authentication. Do not expose this API directly to untrusted users; add proper sessions and workspace authorization before public deployment.
+- The account/session layer now supports first-owner bootstrap, scrypt password hashes, HttpOnly sessions, CSRF checks and owner/admin/researcher/viewer roles. It is still a single-default-workspace prototype: invitations, MFA, user administration screens and multiple workspaces are not yet implemented. Do not treat it as production-ready without a security review.
 - Moss indexing and inference require configured project credentials and may consume account quota.
 - PDF text extraction, page-aware Moss indexing and immutable database-backed document versions are implemented. Source originals remain in local server storage in this prototype; encrypted object storage and backup/retention controls are future milestones.
 - A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
-- The project has not yet completed live integration testing, a reproducible benchmark or production security review.
+- Moss live inference still requires owner-provided server credentials and a manually run smoke test. PostgreSQL retrieval is exercised by synthetic CI benchmarks; no production penetration test or privacy review has been completed.
 
 ## Synthetic demo workspace
 After database migrations, run `npm run seed:db-demo` to add clearly labelled synthetic experiment outcomes (including failed and inconclusive) and a small research graph. This does not call Moss. To create the synthetic retrieval index, separately run `npm run seed:demo` (this calls Moss and may consume account quota).
