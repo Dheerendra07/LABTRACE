@@ -69,7 +69,48 @@ dbDescribe("PostgreSQL research repository", () => {
     createdSources.push(persisted);
 
     const sources = await listPdfSources();
-    expect(sources.some((source) => source.id === sourceKey && source.chunkCount === 1)).toBe(true);
+    expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
+
+    const secondSourceKey = randomUUID();
+    const secondVersionId = randomUUID();
+    const secondChunkId = randomUUID();
+    const secondText = "This second synthetic passage records a later revision of the same research paper.";
+    const secondHash = createHash("sha256").update(secondText).digest("hex");
+    const secondPrepared: PreparedPdf = {
+      sourceKey: secondSourceKey,
+      versionId: secondVersionId,
+      sha256: "e".repeat(64),
+      title: "LABTRACE DB integration test — revision two",
+      pageCount: 1,
+      indexedPageCount: 1,
+      documents: [{
+        id: secondChunkId,
+        text: secondText,
+        metadata: {
+          title: "LABTRACE DB integration test — revision two",
+          page: "2",
+          source_sha256: "e".repeat(64),
+          content_sha256: secondHash
+        }
+      }]
+    };
+    const persistedSecond = await persistPdfSource(
+      secondPrepared,
+      "labtrace-db-test-v2.pdf",
+      3072,
+      persisted.documentId
+    );
+    createdSources.push(persistedSecond);
+    expect(persistedSecond.documentId).toBe(persisted.documentId);
+    expect(persistedSecond.versionNumber).toBe(2);
+
+    const versionRows = await listPdfSources();
+    expect(versionRows.some((source) =>
+      source.id === persisted.documentId &&
+      source.sourceKey === secondSourceKey &&
+      source.version === 2 &&
+      source.fileName === "labtrace-db-test-v2.pdf"
+    )).toBe(true);
 
     const verified = await verifyRetrievedEvidence([
       {
