@@ -188,3 +188,74 @@ export async function listExperiments(): Promise<unknown[]> {
   );
   return result.rows;
 }
+
+
+export async function createResearchEntity(input: {
+  entityType: "question" | "hypothesis" | "method" | "dataset" | "model" | "metric" | "researcher" | "code_version";
+  name: string;
+  attributes?: Record<string, unknown>;
+}): Promise<{ id: string }> {
+  const id = randomUUID();
+  await withTransaction(async (client) => {
+    const workspaceId = await getDefaultWorkspaceId(client);
+    await client.query(
+      "INSERT INTO research_entities (id, workspace_id, entity_type, canonical_name, attributes) VALUES ($1,$2,$3,$4,$5::jsonb)",
+      [id, workspaceId, input.entityType, input.name, JSON.stringify(input.attributes ?? {})]
+    );
+    await client.query(
+      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'entity.created','research_entity',$2,$3::jsonb)",
+      [workspaceId, id, JSON.stringify({ entityType: input.entityType })]
+    );
+  });
+  return { id };
+}
+
+export async function createResearchRelation(input: {
+  sourceEntityId: string;
+  targetEntityId: string;
+  relationType: string;
+  evidenceChunkId?: string;
+  confidence?: number;
+}): Promise<{ id: string }> {
+  const id = randomUUID();
+  await withTransaction(async (client) => {
+    const workspaceId = await getDefaultWorkspaceId(client);
+    await client.query(
+      `INSERT INTO research_relations
+       (id, workspace_id, source_entity_id, target_entity_id, relation_type, evidence_chunk_id, confidence)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [id, workspaceId, input.sourceEntityId, input.targetEntityId,
+       input.relationType, input.evidenceChunkId ?? null, input.confidence ?? null]
+    );
+    await client.query(
+      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'relation.created','research_relation',$2,$3::jsonb)",
+      [workspaceId, id, JSON.stringify({ relationType: input.relationType })]
+    );
+  });
+  return { id };
+}
+
+export async function getResearchGraph(): Promise<{ nodes: unknown[]; edges: unknown[] }> {
+  const db = await requireDatabase();
+  const workspace = await db.query<{ id: string }>(
+    "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
+  );
+  const workspaceId = workspace.rows[0]?.id;
+  if (!workspaceId) throw new Error("No default workspace exists. Run npm run db:migrate first.");
+
+  const [nodes, edges] = await Promise.all([
+    db.query(
+      `SELECT id, entity_type AS type, canonical_name AS name, attributes, created_at AS "createdAt"
+       FROM research_entities WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 500`,
+      [workspaceId]
+    ),
+    db.query(
+      `SELECT id, source_entity_id AS "sourceEntityId", target_entity_id AS "targetEntityId",
+              relation_type AS "relationType", evidence_chunk_id AS "evidenceChunkId",
+              confidence, created_at AS "createdAt"
+       FROM research_relations WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1000`,
+      [workspaceId]
+    )
+  ]);
+  return { nodes: nodes.rows, edges: edges.rows };
+}
