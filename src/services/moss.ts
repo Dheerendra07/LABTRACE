@@ -1,5 +1,7 @@
 import { MossClient, MossInference, type DocumentInfo } from "@moss-js/moss";
 import { env, hasMossCredentials } from "../config/env";
+import { databaseConfigured } from "../db/pool";
+import { retrieveDatabaseEvidence } from "../db/research-repository";
 
 export interface ResearchDocumentInput {
   id: string;
@@ -83,22 +85,91 @@ async function ensureIndexLoaded(): Promise<void> {
 export async function retrieveResearchEvidence(
   query: string,
   topK = 6
-): Promise<{ documents: RetrievedDocument[]; retrievalMs: number }> {
-  const client = getSearchClient();
-  await ensureIndexLoaded();
-
+): Promise<{ documents: RetrievedDocument[]; retrievalMs: number; sources: string[] }> {
   const startedAt = performance.now();
-  const result = await client.query(env.MOSS_INDEX_NAME, query, { topK, alpha: 0.65 });
-  const elapsed = performance.now() - startedAt;
+  let mossDocuments: RetrievedDocument[] = [];
+  let mossFailure: unknown;
+
+  if (hasMossCredentials()) {
+    try {
+      const client = getSearchClient();
+      await ensureIndexLoaded();
+      const result = await client.query(env.MOSS_INDEX_NAME, query, { topK, alpha: 0.65 });
+      mossDocuments = result.docs.map((doc) => ({
+        id: doc.id,
+        text: doc.text,
+        score: doc.score,
+        metadata: doc.metadata as Record<string, string> | undefined
+      }));
+    } catch (error) {
+      mossFailure = error;
+    }
+  } else if (!databaseConfigured) {
+    assertConfigured();
+  }
+
+  const databaseDocuments = databaseConfigured
+    ? await retrieveDatabaseEvidence(query, topK)
+    : [];
+
+  if (mossFailure && databaseDocuments.length === 0) throw mossFailure;
+
+  // Reciprocal Rank Fusion combines Moss hybrid retrieval with canonical
+  // PostgreSQL full-text retrieval without assuming their raw scores match.
+  const fused = new Map<string, {
+    document: RetrievedDocument;
+    rrfScore: number;
+    retrievalSources: Set<string>;
+  }>();
+
+  const lists = [
+    { name: "moss_hybrid", documents: mossDocuments },
+    { name: "postgres_full_text", documents: databaseDocuments }
+  ];
+
+  for (const list of lists) {
+    list.documents.forEach((document, index) => {
+      const contribution = 1 / (60 + index + 1);
+      const existing = fused.get(document.id);
+      if (existing) {
+        existing.rrfScore += contribution;
+        existing.retrievalSources.add(list.name);
+        existing.document = {
+          ...existing.document,
+          metadata: {
+            ...(existing.document.metadata ?? {}),
+            ...(document.metadata ?? {})
+          }
+        };
+      } else {
+        fused.set(document.id, {
+          document,
+          rrfScore: contribution,
+          retrievalSources: new Set([list.name])
+        });
+      }
+    });
+  }
+
+  const ranked = [...fused.values()]
+    .sort((left, right) => right.rrfScore - left.rrfScore)
+    .slice(0, topK)
+    .map(({ document, rrfScore, retrievalSources }) => ({
+      ...document,
+      score: rrfScore,
+      metadata: {
+        ...(document.metadata ?? {}),
+        retrieval_sources: [...retrievalSources].join(",")
+      }
+    }));
 
   return {
-    documents: result.docs.map((doc) => ({
-      id: doc.id,
-      text: doc.text,
-      score: doc.score,
-      metadata: doc.metadata as Record<string, string> | undefined
-    })),
-    retrievalMs: result.timeTakenInMs ?? elapsed
+    documents: ranked,
+    retrievalMs: performance.now() - startedAt,
+    sources: [
+      ...(mossDocuments.length ? ["moss_hybrid"] : []),
+      ...(databaseDocuments.length ? ["postgres_full_text"] : [])
+    ]
   };
 }
 
