@@ -9,7 +9,8 @@ const schema = z.object({
   MOSS_PROJECT_KEY: z.string().optional(),
   MOSS_INDEX_NAME: z.string().min(1).max(80).default("labtrace-research-v1"),
   MOSS_MODEL: z.string().min(1).default("moss/fastlane-1"),
-  LABTRACE_ADMIN_TOKEN: z.string().optional()
+  LABTRACE_ADMIN_TOKEN: z.string().optional(),
+  UPLOAD_DIR: z.string().min(1).default("./storage/uploads")
 });
 
 const parsed = schema.safeParse(process.env);
