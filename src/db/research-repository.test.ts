@@ -122,6 +122,12 @@ dbDescribe("PostgreSQL research repository", () => {
         metadata: { title: "Untrusted Moss title", page: "999", source_key: "forged-source-key" }
       },
       {
+        id: secondChunkId,
+        text: secondPrepared.documents[0]!.text,
+        score: 0.89,
+        metadata: { title: "Untrusted title for v2", page: "999" }
+      },
+      {
         id: chunkId,
         text: "This text does not match the stored source checksum and must be rejected.",
         score: 0.95,
@@ -140,12 +146,20 @@ dbDescribe("PostgreSQL research repository", () => {
         metadata: { title: "Unregistered source" }
       }
     ]);
-    expect(verified).toHaveLength(2);
+    expect(verified).toHaveLength(3);
     expect(verified.find((item) => item.id === chunkId)?.metadata).toMatchObject({
       title: "LABTRACE DB integration test",
       page: "1",
       source_key: sourceKey,
       source_version: "1",
+      source_document_id: persisted.documentId,
+      provenance_status: "database_verified"
+    });
+    expect(verified.find((item) => item.id === secondChunkId)?.metadata).toMatchObject({
+      title: "LABTRACE DB integration test",
+      page: "2",
+      source_key: secondSourceKey,
+      source_version: "2",
       source_document_id: persisted.documentId,
       provenance_status: "database_verified"
     });
