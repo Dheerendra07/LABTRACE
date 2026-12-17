@@ -188,7 +188,8 @@
       $("answerText").textContent = result.answer || "No answer was returned.";
       const firstToken = result.firstTokenMs == null ? "" : ` · FIRST TOKEN ${Number(result.firstTokenMs).toFixed(0)} MS`;
       const generation = result.generationMs == null ? "" : ` · GENERATION ${Number(result.generationMs).toFixed(0)} MS`;
-      $("latencyLabel").textContent = `RETRIEVAL ${Number(result.retrievalMs || 0).toFixed(1)} MS${firstToken}${generation} · ${result.model || "NO MODEL"}`;
+      const sources = (result.retrievalSources || []).map((source) => source === "moss_hybrid" ? "MOSS" : source === "postgres_full_text" ? "POSTGRES FTS" : source.toUpperCase()).join(" + ");
+      $("latencyLabel").textContent = `RETRIEVAL ${Number(result.retrievalMs || 0).toFixed(1)} MS${sources ? ` · ${sources}` : ""}${firstToken}${generation} · ${result.model || "NO MODEL"}`;
       const warning = $("citationWarning");
       const messages = [];
       if (result.citationValidation?.warning) messages.push(result.citationValidation.warning);
@@ -243,7 +244,8 @@
         const payload = JSON.parse(dataLines.join("\n"));
         if (eventName === "meta") {
           lastRetrievedEvidence = payload.retrievedEvidence || [];
-          $("latencyLabel").textContent = `RETRIEVAL ${Number(payload.retrievalMs || 0).toFixed(1)} MS · GENERATING`;
+          const sources = (payload.retrievalSources || []).map((source) => source === "moss_hybrid" ? "MOSS" : source === "postgres_full_text" ? "POSTGRES FTS" : source.toUpperCase()).join(" + ");
+          $("latencyLabel").textContent = `RETRIEVAL ${Number(payload.retrievalMs || 0).toFixed(1)} MS${sources ? ` · ${sources}` : ""} · GENERATING`;
           renderEvidence(lastRetrievedEvidence);
           $("saveAnswerFinding").disabled = true;
           $("answerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
