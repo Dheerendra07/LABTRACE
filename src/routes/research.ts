@@ -5,7 +5,7 @@ import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { databaseConfigured } from "../db/pool";
-import { createExperiment, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listPdfSources, persistPdfSource } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource } from "../db/research-repository";
 import {
   addResearchDocuments,
   createResearchIndex,
@@ -346,6 +346,36 @@ researchRouter.post("/relationships", requireAdminToken, async (req, res) => {
 researchRouter.get("/graph", requireAdminToken, async (_req, res) => {
   try {
     res.json(await getResearchGraph());
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+const findingSchema = z.object({
+  statement: z.string().trim().min(10).max(5000),
+  status: z.enum(["supported", "contradicted", "inconclusive", "unknown"]),
+  sourceKind: z.enum(["paper", "experiment", "researcher_note", "system_synthesis"]),
+  evidence: z.array(z.object({
+    chunkId: z.string().uuid(),
+    evidenceRole: z.enum(["supports", "contradicts", "context"]),
+    note: z.string().max(1000).optional()
+  }).strict()).min(1).max(30)
+}).strict();
+
+researchRouter.get("/findings", requireAdminToken, async (_req, res) => {
+  try {
+    res.json({ findings: await listFindings() });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.post("/findings", requireAdminToken, async (req, res) => {
+  const parsed = findingSchema.safeParse(req.body);
+  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
+  try {
+    const result = await createFinding(parsed.data);
+    res.status(201).json({ status: "created", finding: result });
   } catch (error) {
     handleError(res, error);
   }
