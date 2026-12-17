@@ -96,6 +96,9 @@ The response includes the generated answer, recognized citation labels, retrieve
 - A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
 - The project has not yet completed live integration testing, a reproducible benchmark or production security review.
 
+## Synthetic demo workspace
+After database migrations, run `npm run seed:db-demo` to add clearly labelled synthetic experiment outcomes (including failed and inconclusive) and a small research graph. This does not call Moss. To create the synthetic retrieval index, separately run `npm run seed:demo` (this calls Moss and may consume account quota).
+
 ## Retrieval benchmark
 See [docs/EVALUATION.md](docs/EVALUATION.md). The demo corpus is synthetic; benchmark scripts run only when explicitly invoked and may consume Moss quota.
 
