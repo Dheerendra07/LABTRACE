@@ -196,14 +196,201 @@
     }
   });
 
-  function setView(view) {
-    const research = view === "research";
-    $("researchView").classList.toggle("hidden", !research);
-    $("sourcesView").classList.toggle("hidden", research);
-    $("topContext").textContent = research ? "Research desk" : "Source library";
-    document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
+  async function loadSources() {
+    const host = $("sourcesList");
+    host.replaceChildren();
+    try {
+      const data = await api("/api/v1/research/documents");
+      if (!data.documents.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-library";
+        empty.textContent = "No source documents have been indexed yet.";
+        host.append(empty);
+        return;
+      }
+      for (const source of data.documents) {
+        const card = document.createElement("article");
+        card.className = "record-card";
+        const title = document.createElement("strong");
+        title.textContent = source.title;
+        const meta = document.createElement("small");
+        meta.textContent = `${source.fileName} · v${source.version} · ${source.chunkCount} chunks · ${(source.byteSize / 1024 / 1024).toFixed(2)} MB`;
+        const checksum = document.createElement("code");
+        checksum.textContent = `SHA-256 ${source.sha256}`;
+        const open = document.createElement("button");
+        open.className = "text-button";
+        open.textContent = "Open original PDF";
+        open.addEventListener("click", async () => {
+          try {
+            const response = await fetch(`/api/v1/research/source/${source.id}`, {
+              headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            if (!response.ok) throw new Error("Source PDF could not be loaded.");
+            const url = URL.createObjectURL(await response.blob());
+            const a = document.createElement("a");
+            a.href = url; a.target = "_blank"; a.rel = "noopener"; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60_000);
+          } catch (error) { toast(error.message); }
+        });
+        card.append(title, meta, checksum, open);
+        host.append(card);
+      }
+    } catch (error) {
+      const empty = document.createElement("div");
+      empty.className = "empty-library";
+      empty.textContent = error.message;
+      host.append(empty);
+      toast(error.message);
+    }
   }
-  document.querySelectorAll(".nav-item").forEach((item) => item.addEventListener("click", () => setView(item.dataset.view)));
+
+  async function loadExperiments() {
+    const host = $("experimentsList");
+    host.replaceChildren();
+    try {
+      const data = await api("/api/v1/research/experiments");
+      if (!data.experiments.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-library";
+        empty.textContent = "No experiment records yet. Add the first research run above.";
+        host.append(empty);
+        return;
+      }
+      for (const item of data.experiments) {
+        const card = document.createElement("article");
+        card.className = "record-card";
+        const title = document.createElement("strong");
+        title.textContent = item.title;
+        const outcome = document.createElement("span");
+        outcome.className = `outcome-pill outcome-${item.outcomeStatus}`;
+        outcome.textContent = item.outcomeStatus.replace("_", " ").toUpperCase();
+        const detail = document.createElement("p");
+        detail.textContent = item.hypothesis || item.methodSummary || "No hypothesis or method summary recorded.";
+        const meta = document.createElement("small");
+        meta.textContent = `${item.isSynthetic ? "SYNTHETIC DEMO" : "RESEARCH RECORD"} · ${new Date(item.createdAt).toLocaleString()}`;
+        card.append(title, outcome, detail, meta);
+        host.append(card);
+      }
+    } catch (error) {
+      const empty = document.createElement("div");
+      empty.className = "empty-library";
+      empty.textContent = error.message;
+      host.append(empty);
+      toast(error.message);
+    }
+  }
+
+  async function loadGraph() {
+    const host = $("graphSummary");
+    host.replaceChildren();
+    try {
+      const data = await api("/api/v1/research/graph");
+      const header = document.createElement("div");
+      header.className = "graph-counts";
+      header.textContent = `${data.nodes.length} ENTITIES · ${data.edges.length} RELATIONSHIPS`;
+      host.append(header);
+      if (!data.nodes.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-library";
+        empty.textContent = "No research entities yet. Create the first entity above.";
+        host.append(empty);
+        return;
+      }
+      const nodes = new Map(data.nodes.map((node) => [node.id, node]));
+      for (const node of data.nodes) {
+        const card = document.createElement("article");
+        card.className = "record-card";
+        const title = document.createElement("strong");
+        title.textContent = node.name;
+        const meta = document.createElement("small");
+        meta.textContent = `${node.type.toUpperCase()} · ${node.id}`;
+        const links = data.edges.filter((edge) => edge.sourceEntityId === node.id || edge.targetEntityId === node.id);
+        const relationships = document.createElement("p");
+        relationships.textContent = links.map((edge) => {
+          const otherId = edge.sourceEntityId === node.id ? edge.targetEntityId : edge.sourceEntityId;
+          return `${edge.relationType} → ${nodes.get(otherId)?.name || otherId}`;
+        }).join(" · ") || "No relationships linked yet.";
+        card.append(title, meta, relationships);
+        host.append(card);
+      }
+    } catch (error) {
+      const empty = document.createElement("div");
+      empty.className = "empty-library";
+      empty.textContent = error.message;
+      host.append(empty);
+      toast(error.message);
+    }
+  }
+
+  function setView(view) {
+    const views = ["research", "sources", "experiments", "graph"];
+    for (const name of views) $(name + "View").classList.toggle("hidden", name !== view);
+    const labels = {
+      research: "Research desk",
+      sources: "Source library",
+      experiments: "Experiment memory",
+      graph: "Research graph"
+    };
+    $("topContext").textContent = labels[view] || labels.research;
+    document.querySelectorAll(".nav-item").forEach((item) =>
+      item.classList.toggle("active", item.dataset.view === view)
+    );
+    if (view === "sources") void loadSources();
+    if (view === "experiments") void loadExperiments();
+    if (view === "graph") void loadGraph();
+  }
+  document.querySelectorAll(".nav-item").forEach((item) =>
+    item.addEventListener("click", () => setView(item.dataset.view))
+  );
+  $("refreshSources").addEventListener("click", () => void loadSources());
+  $("refreshExperiments").addEventListener("click", () => void loadExperiments());
+  $("refreshGraph").addEventListener("click", () => void loadGraph());
+
+  $("saveExperiment").addEventListener("click", async () => {
+    const title = $("experimentTitle").value.trim();
+    if (title.length < 3) { toast("Enter an experiment title."); return; }
+    const button = $("saveExperiment");
+    setBusy(button, true, "Saving record…");
+    try {
+      await api("/api/v1/research/experiments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          hypothesis: $("experimentHypothesis").value.trim() || undefined,
+          methodSummary: $("experimentMethod").value.trim() || undefined,
+          outcomeStatus: $("experimentOutcome").value,
+          isSynthetic: $("experimentSynthetic").checked
+        })
+      });
+      $("experimentTitle").value = "";
+      $("experimentHypothesis").value = "";
+      $("experimentMethod").value = "";
+      $("experimentSynthetic").checked = false;
+      toast("Experiment record saved.");
+      await loadExperiments();
+    } catch (error) { toast(error.message); }
+    finally { setBusy(button, false, ""); }
+  });
+
+  $("saveEntity").addEventListener("click", async () => {
+    const name = $("entityName").value.trim();
+    if (name.length < 2) { toast("Enter an entity name."); return; }
+    const button = $("saveEntity");
+    setBusy(button, true, "Saving entity…");
+    try {
+      await api("/api/v1/research/entities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entityType: $("entityType").value, name })
+      });
+      $("entityName").value = "";
+      toast("Research entity added.");
+      await loadGraph();
+    } catch (error) { toast(error.message); }
+    finally { setBusy(button, false, ""); }
+  });
+
   $("backToResearch").addEventListener("click", () => setView("research"));
   refreshStatus();
 })();
