@@ -2,10 +2,16 @@
 
 Base URL: `http://localhost:4000/api/v1`
 
-All write and research-data routes require:
-`Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`
+## Authentication
+- `GET /auth/status` — reports whether first-owner setup is required.
+- `POST /auth/bootstrap` — creates the first owner only; requires the one-time `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>` header.
+- `POST /auth/login` — email/password sign-in; sets session and CSRF cookies.
+- `GET /auth/me` — returns the current authenticated user and role.
+- `POST /auth/logout` — revokes the current server-side session.
 
-The bootstrap token is for a single-user/local prototype only. It is not a substitute for per-user login or workspace-level authorization.
+Research data routes require a valid `labtrace_session` HttpOnly cookie. Mutating requests require the matching `labtrace_csrf` cookie and `X-Labtrace-CSRF` header. Owner/admin/researcher roles can write; viewers are read-only. Sessions expire after seven days and can be revoked at logout. Passwords must be 12–128 characters and are stored as scrypt hashes.
+
+The bootstrap token is used only to create the first owner. Keep `LABTRACE_ALLOW_BOOTSTRAP_TOKEN=false` in production; its bearer fallback is limited to development/CI compatibility.
 
 ## Status
 - `GET /research/status` — Moss configuration, index name, model, database configured flag, bootstrap auth configured flag.
