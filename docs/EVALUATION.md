@@ -43,6 +43,6 @@ npm run seed:db-demo
 npm run benchmark:postgres-rag
 ```
 
-The benchmark runs five fixed questions against the synthetic experiment and research-graph records. It reports Recall@5, MRR and p50/p95 latency. It does not call Moss and does not consume Moss project quota. GitHub CI runs this benchmark against a fresh ephemeral pgvector/PostgreSQL service after seeding the synthetic records.
+The benchmark runs six fixed questions against the synthetic experiment, research entity and relationship records. It reports Recall@5, MRR and p50/p95 latency. It does not call Moss and does not consume Moss project quota. GitHub CI runs this benchmark against a fresh ephemeral pgvector/PostgreSQL service after seeding the synthetic records.
 
 The benchmark currently measures PostgreSQL full-text retrieval only. It does not yet provide a judged answer-quality benchmark or measured end-to-end Moss + PostgreSQL fusion results. Those require a larger labelled corpus, expected passage sets, relevance judgments and a live configured Moss index.
