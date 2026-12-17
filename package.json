@@ -15,7 +15,8 @@
     "seed:demo": "tsx scripts/seed-demo-index.ts",
     "benchmark:retrieval": "tsx scripts/run-retrieval-benchmark.ts",
     "db:migrate": "node dist/scripts/migrate.js",
-    "db:migrate:dev": "tsx src/scripts/migrate.ts"
+    "db:migrate:dev": "tsx src/scripts/migrate.ts",
+    "seed:db-demo": "tsx scripts/seed-demo-workspace.ts"
   },
   "dependencies": {
     "@moss-js/moss": "^1.29.0",
