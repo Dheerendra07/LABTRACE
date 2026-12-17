@@ -4,6 +4,8 @@ import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
+import { databaseConfigured } from "../db/pool";
+import { createExperiment, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listPdfSources, persistPdfSource } from "../db/research-repository";
 import {
   addResearchDocuments,
   createResearchIndex,
@@ -96,11 +98,12 @@ function validationError(res: Response, message: string): void {
 
 function handleError(res: Response, error: unknown): void {
   const message = error instanceof Error ? error.message : "Unknown provider error";
-  const status = /not configured|not set/i.test(message) ? 503 : 502;
+  const isUnavailable = /not configured|not set|no default workspace|database/i.test(message);
+  const status = isUnavailable ? 503 : 502;
   res.status(status).json({
     error: {
-      code: status === 503 ? "MOSS_NOT_CONFIGURED" : "MOSS_PROVIDER_ERROR",
-      message: status === 503 ? message : "Moss request failed. Check provider status and server logs."
+      code: status === 503 ? "DEPENDENCY_NOT_CONFIGURED" : "UPSTREAM_PROVIDER_ERROR",
+      message: status === 503 ? message : "An upstream research service failed. Check server logs."
     }
   });
 }
@@ -111,7 +114,8 @@ researchRouter.get("/status", (_req, res) => {
     mossConfigured: hasMossCredentials(),
     indexName: env.MOSS_INDEX_NAME,
     model: env.MOSS_MODEL,
-    bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32)
+    bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32),
+    databaseConfigured
   });
 });
 
@@ -194,6 +198,11 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     return;
   }
 
+  if (!databaseConfigured) {
+    res.status(503).json({ error: { code: "DATABASE_NOT_CONFIGURED", message: "Configure DATABASE_URL and run npm run db:migrate before PDF ingestion." } });
+    return;
+  }
+
   let prepared: Awaited<ReturnType<typeof preparePdf>>;
   try {
     prepared = await preparePdf(req.file.buffer, req.file.originalname);
@@ -206,10 +215,12 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
   try {
     await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
     try {
+      await persistPdfSource(prepared, req.file.originalname, req.file.buffer.length);
       if (mode === "create") await createResearchIndex(prepared.documents);
       else await addResearchDocuments(prepared.documents);
     } catch (error) {
-      await removeOriginalPdf(prepared.sourceKey);
+      await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
+      await deletePdfSource(prepared.sourceKey).catch(() => undefined);
       throw error;
     }
 
@@ -253,5 +264,89 @@ researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => 
     res.sendFile(filePath);
   } catch {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+  }
+});
+
+const experimentSchema = z.object({
+  title: z.string().trim().min(3).max(240),
+  hypothesis: z.string().max(5000).optional(),
+  methodSummary: z.string().max(10000).optional(),
+  outcomeStatus: z.enum(["succeeded", "failed", "inconclusive", "not_run"]),
+  metrics: z.record(z.string(), z.unknown()).default({}),
+  environment: z.record(z.string(), z.unknown()).default({}),
+  isSynthetic: z.boolean().default(false)
+}).strict();
+
+const entitySchema = z.object({
+  entityType: z.enum(["question", "hypothesis", "method", "dataset", "model", "metric", "researcher", "code_version"]),
+  name: z.string().trim().min(2).max(240),
+  attributes: z.record(z.string(), z.unknown()).default({})
+}).strict();
+
+const relationSchema = z.object({
+  sourceEntityId: z.string().uuid(),
+  targetEntityId: z.string().uuid(),
+  relationType: z.string().trim().min(2).max(80),
+  evidenceChunkId: z.string().uuid().optional(),
+  confidence: z.number().min(0).max(1).optional()
+}).strict();
+
+researchRouter.get("/documents", requireAdminToken, async (_req, res) => {
+  try {
+    res.json({ documents: await listPdfSources() });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.get("/experiments", requireAdminToken, async (_req, res) => {
+  try {
+    res.json({ experiments: await listExperiments() });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.post("/experiments", requireAdminToken, async (req, res) => {
+  const parsed = experimentSchema.safeParse(req.body);
+  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
+  try {
+    const result = await createExperiment(parsed.data);
+    res.status(201).json({ status: "created", experiment: result });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.post("/entities", requireAdminToken, async (req, res) => {
+  const parsed = entitySchema.safeParse(req.body);
+  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
+  try {
+    const result = await createResearchEntity(parsed.data);
+    res.status(201).json({ status: "created", entity: result });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.post("/relationships", requireAdminToken, async (req, res) => {
+  const parsed = relationSchema.safeParse(req.body);
+  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid relationship.");
+  if (parsed.data.sourceEntityId === parsed.data.targetEntityId) {
+    return validationError(res, "A research relationship must connect two different entities.");
+  }
+  try {
+    const result = await createResearchRelation(parsed.data);
+    res.status(201).json({ status: "created", relationship: result });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.get("/graph", requireAdminToken, async (_req, res) => {
+  try {
+    res.json(await getResearchGraph());
+  } catch (error) {
+    handleError(res, error);
   }
 });
