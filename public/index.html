@@ -159,13 +159,24 @@
   </div>
 
   <dialog id="settingsDialog" class="settings-dialog">
-    <form method="dialog" class="dialog-head"><div><span class="section-kicker">SERVER ACCESS</span><h2>Connect to LABTRACE</h2></div><button class="icon-button" aria-label="Close settings">×</button></form>
+    <form method="dialog" class="dialog-head"><div><span class="section-kicker">ACCOUNT ACCESS</span><h2 id="authTitle">Sign in to LABTRACE</h2></div><button class="icon-button" aria-label="Close account dialog">×</button></form>
     <div class="dialog-body">
-      <p>Enter the bootstrap token configured in the API server's <code>LABTRACE_ADMIN_TOKEN</code>. It is held only in this tab's memory and is not saved to local storage.</p>
-      <label class="field-label" for="tokenInput">SERVER TOKEN</label>
-      <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your server token">
-      <div class="dialog-actions"><button class="secondary-button" id="clearToken" type="button">Clear</button><button class="primary-button" id="saveToken" type="button">Use token</button></div>
-      <small id="tokenFeedback" class="micro-copy"></small>
+      <p id="authIntro">Sign in to access your private research workspace. Sessions are stored in secure, server-managed cookies.</p>
+      <div id="bootstrapFields" class="auth-field-group hidden">
+        <label class="field-label" for="bootstrapTokenInput">ONE-TIME FIRST-OWNER TOKEN</label>
+        <input id="bootstrapTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="LABTRACE_ADMIN_TOKEN">
+        <label class="field-label" for="displayNameInput">DISPLAY NAME</label>
+        <input id="displayNameInput" type="text" maxlength="100" autocomplete="name" placeholder="Research workspace owner">
+      </div>
+      <label class="field-label" for="emailInput">EMAIL</label>
+      <input id="emailInput" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
+      <label class="field-label" for="passwordInput">PASSWORD</label>
+      <input id="passwordInput" type="password" maxlength="128" autocomplete="current-password" placeholder="At least 12 characters">
+      <div class="dialog-actions">
+        <button class="secondary-button hidden" id="logoutButton" type="button">Sign out</button>
+        <button class="primary-button" id="authSubmit" type="button">Sign in</button>
+      </div>
+      <small id="authFeedback" class="micro-copy"></small>
     </div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
