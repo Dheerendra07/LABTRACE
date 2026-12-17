@@ -1,16 +1,16 @@
-FROM node:24-alpine AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json ./
-RUN npm install
+RUN npm install --include=optional
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
-FROM node:24-alpine AS runtime
+FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json ./
-RUN npm install --omit=dev && npm cache clean --force
+RUN npm install --omit=dev --include=optional && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY public ./public
 COPY database ./database
