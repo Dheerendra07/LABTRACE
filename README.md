@@ -52,6 +52,14 @@ All bootstrap/indexing/query operations require `Authorization: Bearer <LABTRACE
 }
 ```
 
+### Create the first index from a PDF
+`POST /api/v1/research/index/pdf` as `multipart/form-data` with a `file` field. The parser accepts one PDF up to 15 MB and 200 pages, stores the original in the configured local upload directory, extracts page-aware text, chunks it, and creates the Moss index. Scanned/image-only PDFs are rejected because OCR is not enabled.
+
+### Add another PDF to the existing index
+`POST /api/v1/research/documents/pdf` using the same `file` field. This parses and upserts page chunks into the existing index.
+
+Original PDF retrieval: `GET /api/v1/research/source/:sourceKey` (same bearer-token protection).
+
 ### Add or update documents
 `POST /api/v1/research/documents`
 
@@ -72,7 +80,7 @@ The response includes the generated answer, recognized citation labels, retrieve
 ## Important limitations
 - These endpoints use a temporary server-to-server bootstrap token, not end-user authentication. Do not expose this API directly to untrusted users; add proper sessions and workspace authorization before public deployment.
 - Moss indexing and inference require configured project credentials and may consume account quota.
-- The current indexing API accepts prepared text chunks; PDF parsing, document upload, immutable source versions and project-level RBAC are future milestones.
+- PDF text extraction and page-aware Moss indexing are implemented. Source originals are stored on the server's local filesystem in this prototype; persistent encrypted object storage and immutable database-backed document versions are still future milestones.
 - A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
 - The project has not yet completed live integration testing, a reproducible benchmark or production security review.
 
