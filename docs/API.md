@@ -16,11 +16,12 @@ The bootstrap token is for a single-user/local prototype only. It is not a subst
 - `POST /research/documents` — upsert prepared text chunks.
 - `POST /research/index/pdf` — multipart PDF upload and create index.
 - `POST /research/documents/pdf` — multipart PDF upload and add chunks to the existing Moss index. Optional `documentId` form field creates the next immutable version of an existing logical document.
-- `POST /research/query` — hybrid retrieval plus Moss answer generation as JSON.
+- `POST /research/query` — combines Moss hybrid retrieval and PostgreSQL full-text retrieval (PDF chunks, experiments, findings) with RRF, verifies provenance, then generates an answer. Returns `retrievalSources` to identify the retrieval channels.
+- When database evidence is available but Moss inference credentials are absent, `/research/query` and `/research/query/stream` return JSON with `status: retrieval_only`; this includes verified references but no AI-generated synthesis.
 - `POST /research/query/stream` — SSE events (`meta`, `delta`, `complete`, `error`) with incremental text and final citation validation. Client disconnect aborts the model stream.
 - `GET /research/source/:sourceKey` — retrieve the original locally stored PDF.
 
-PDF limits: one file per request, 15 MB, 200 pages and 500 extracted chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. PDF ingestion requires PostgreSQL migrations and Moss project credentials.
+PDF limits: one file per request, 15 MB, 200 pages and 500 extracted chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. PDF ingestion requires PostgreSQL migrations and Moss project credentials. Research queries can use PostgreSQL full-text retrieval when Moss search is not configured; AI answer generation still requires Moss inference credentials.
 
 ## Sources
 - `GET /research/documents` — list each uploaded source version with logical document ID, version ID, version-specific source key, SHA-256 checksum, size and indexed chunk count.
