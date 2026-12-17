@@ -1,6 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import multer from "multer";
+import { access } from "node:fs/promises";
+import {
+  getOriginalPdfPath,
+  persistOriginalPdf,
+  preparePdf,
+  removeOriginalPdf
+} from "../services/pdf-ingestion";
 import { env, hasMossCredentials } from "../config/env";
 import {
   addResearchDocuments,
@@ -12,6 +20,34 @@ import {
 import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
 
 export const researchRouter = Router();
+
+const pdfUploadHandler = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (file.mimetype !== "application/pdf") {
+      callback(new Error("Only PDF files are accepted."));
+      return;
+    }
+    callback(null, true);
+  }
+}).single("file");
+
+function receivePdf(req: Request, res: Response, next: NextFunction): void {
+  pdfUploadHandler(req, res, (error: unknown) => {
+    if (error) {
+      const isSizeError = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
+      res.status(isSizeError ? 413 : 400).json({
+        error: {
+          code: isSizeError ? "PDF_TOO_LARGE" : "INVALID_PDF_UPLOAD",
+          message: isSizeError ? "PDF files are limited to 15 MB." : "Upload one valid PDF using the file field."
+        }
+      });
+      return;
+    }
+    next();
+  });
+}
 
 function safeTokenEquals(provided: string, expected: string): boolean {
   const left = Buffer.from(provided);
@@ -149,4 +185,69 @@ researchRouter.post("/query", requireAdminToken, async (req, res) => {
   } catch (error) {
     handleError(res, error);
   }
+
+async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): Promise<void> {
+  if (!req.file) {
+    res.status(400).json({ error: { code: "PDF_REQUIRED", message: "Attach one PDF using the file field." } });
+    return;
+  }
+
+  let prepared: Awaited<ReturnType<typeof preparePdf>> | undefined;
+  let stored = false;
+
+  try {
+    prepared = await preparePdf(req.file.buffer, req.file.originalname);
+    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
+    stored = true;
+
+    try {
+      if (mode === "create") {
+        await createResearchIndex(prepared.documents);
+      } else {
+        await addResearchDocuments(prepared.documents);
+      }
+    } catch (error) {
+      await removeOriginalPdf(prepared.sourceKey);
+      stored = false;
+      throw error;
+    }
+
+    res.status(mode === "create" ? 201 : 202).json({
+      status: mode === "create" ? "indexed" : "accepted",
+      index: env.MOSS_INDEX_NAME,
+      source: {
+        id: prepared.sourceKey,
+        title: prepared.title,
+        fileName: req.file.originalname,
+        sha256: prepared.sha256,
+        pageCount: prepared.pageCount,
+        indexedPageCount: prepared.indexedPageCount,
+        chunksIndexed: prepared.documents.length,
+        downloadPath: `/api/v1/research/source/${prepared.sourceKey}`
+      }
+    });
+  } catch (error) {
+    if (stored && prepared) await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
+    handleError(res, error);
+  }
+}
+
+researchRouter.post("/index/pdf", requireAdminToken, receivePdf, (req, res) => {
+  void ingestPdf(req, res, "create");
+});
+
+researchRouter.post("/documents/pdf", requireAdminToken, receivePdf, (req, res) => {
+  void ingestPdf(req, res, "add");
+});
+
+researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => {
+  try {
+    const filePath = getOriginalPdfPath(req.params.sourceKey);
+    await access(filePath);
+    res.type("application/pdf");
+    res.sendFile(filePath);
+  } catch {
+    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+  }
+});
 });
