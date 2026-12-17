@@ -1,34 +1,71 @@
 import { describe, expect, it } from "vitest";
 import { app } from "./app";
 
+async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
+  const server = app.listen(0);
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No TCP address");
+    return await run(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => error ? reject(error) : resolve())
+    );
+  }
+}
+
 describe("LABTRACE API", () => {
   it("exposes a health endpoint", async () => {
-    const server = app.listen(0);
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("No TCP address");
-      const response = await fetch(`http://127.0.0.1:${address.port}/health`);
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/health`);
       expect(response.status).toBe(200);
       const body = await response.json() as { status: string; service: string };
       expect(body.status).toBe("ok");
       expect(body.service).toBe("labtrace-api");
-    } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    }
+    });
+  });
+
+  it("serves the researcher console", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/console/`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(await response.text()).toContain("Keep the evidence");
+    });
+  });
+
+  it("exposes non-secret Moss configuration status", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/v1/research/status`);
+      expect(response.status).toBe(200);
+      const body = await response.json() as Record<string, unknown>;
+      expect(body).toHaveProperty("mossConfigured");
+      expect(body).not.toHaveProperty("projectKey");
+      expect(body).not.toHaveProperty("apiKey");
+    });
+  });
+
+  it("blocks bootstrap operations without configured token", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/v1/research/query`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "What does the research say?" })
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: { code: "ADMIN_TOKEN_NOT_CONFIGURED" }
+      });
+    });
   });
 
   it("returns a structured 404", async () => {
-    const server = app.listen(0);
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("No TCP address");
-      const response = await fetch(`http://127.0.0.1:${address.port}/missing`);
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/missing`);
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({
         error: { code: "NOT_FOUND", message: "Route not found" }
       });
-    } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    }
+    });
   });
 });
