@@ -241,8 +241,13 @@ researchRouter.post("/documents/pdf", requireAdminToken, receivePdf, (req, res) 
 });
 
 researchRouter.get("/source/:sourceKey", requireAdminToken, async (req, res) => {
+  const sourceKey = req.params.sourceKey;
+  if (typeof sourceKey !== "string") {
+    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+    return;
+  }
   try {
-    const filePath = getOriginalPdfPath(req.params.sourceKey);
+    const filePath = getOriginalPdfPath(sourceKey);
     await access(filePath);
     res.type("application/pdf");
     res.sendFile(filePath);
