@@ -73,7 +73,7 @@
       const title = document.createElement("strong");
       title.textContent = `[${item.label}] ${item.title}`;
       const meta = document.createElement("small");
-      const sourceType = item.sourceType === "uploaded_pdf" ? "PAPER" : item.sourceType === "experiment_record" ? "EXPERIMENT" : item.sourceType === "research_finding" ? "FINDING" : "RESEARCH RECORD";
+      const sourceType = item.sourceType === "uploaded_pdf" ? "PAPER" : item.sourceType === "experiment_record" ? "EXPERIMENT" : item.sourceType === "research_finding" ? "FINDING" : item.sourceType === "research_entity" ? `GRAPH ENTITY${item.entityType ? ` · ${item.entityType.toUpperCase()}` : ""}` : "RESEARCH RECORD";
       meta.textContent = `${sourceType} · SOURCE ${item.sourceId} · ${item.version ? `V${item.version} · ` : ""}${item.page ? `PAGE ${item.page} · ` : ""}SCORE ${Number(item.score).toFixed(3)}`;
       card.append(title, meta);
       if (item.snippet) {
