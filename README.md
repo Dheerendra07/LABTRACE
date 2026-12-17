@@ -84,6 +84,9 @@ The response includes the generated answer, recognized citation labels, retrieve
 - A recognized citation proves only that the label maps to a retrieved source record. It does not prove that the source scientifically validates the claim.
 - The project has not yet completed live integration testing, a reproducible benchmark or production security review.
 
+## Retrieval benchmark
+See [docs/EVALUATION.md](docs/EVALUATION.md). The demo corpus is synthetic; benchmark scripts run only when explicitly invoked and may consume Moss quota.
+
 ## Tests
 - `npm run build`
 - `npm test`
