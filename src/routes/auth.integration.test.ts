@@ -163,7 +163,6 @@ authDescribe("account bootstrap and session authentication", () => {
         })
       });
       expect(accepted.status).toBe(201);
-      const viewerCookies = readCookies(accepted);
       const acceptedBody = await accepted.json() as { user: { id: string; email: string; role: string } };
       createdUserIds.push(acceptedBody.user.id);
       expect(acceptedBody.user).toMatchObject({ email: viewerEmail, role: "viewer" });
