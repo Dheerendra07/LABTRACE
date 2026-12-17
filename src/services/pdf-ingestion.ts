@@ -12,6 +12,7 @@ const CHUNK_OVERLAP_CHARS = 250;
 
 export interface PreparedPdf {
   sourceKey: string;
+  versionId: string;
   sha256: string;
   title: string;
   pageCount: number;
@@ -57,6 +58,7 @@ export async function preparePdf(
 
   const sourceKey = randomUUID();
   const sha256 = createHash("sha256").update(buffer).digest("hex");
+  const versionId = randomUUID();
   const parser = new PDFParse({ data: buffer });
 
   try {
@@ -75,12 +77,14 @@ export async function preparePdf(
 
       pageChunks.forEach((text, chunkIndex) => {
         documents.push({
-          id: `${sourceKey}-p${page.num}-c${chunkIndex}`,
+          id: randomUUID(),
           text,
           metadata: {
             title,
             source_key: sourceKey,
             source_sha256: sha256,
+            version_id: versionId,
+            content_sha256: createHash("sha256").update(text).digest("hex"),
             original_file_name: originalName.slice(0, 240),
             page: String(page.num),
             page_count: String(parsed.total),
@@ -101,6 +105,7 @@ export async function preparePdf(
 
     return {
       sourceKey,
+      versionId,
       sha256,
       title,
       pageCount: parsed.total,
