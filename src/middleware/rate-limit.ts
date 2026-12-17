@@ -49,3 +49,10 @@ export const authRateLimiter = createRateLimiter(
   "AUTH_RATE_LIMITED",
   "Too many sign-in attempts. Wait before trying again."
 );
+
+export const invitationRateLimiter = createRateLimiter(
+  8,
+  60 * 60 * 1000,
+  "INVITATION_RATE_LIMITED",
+  "Too many collaborator invitations were created. Retry later."
+);
