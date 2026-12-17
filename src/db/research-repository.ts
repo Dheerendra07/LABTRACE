@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PreparedPdf } from "../services/pdf-ingestion";
 import { databaseConfigured, requireDatabase, withTransaction } from "./pool";
 
@@ -382,6 +382,9 @@ export async function verifyRetrievedEvidence<T extends {
     if (!source) {
       return item.metadata?.is_synthetic === "true" ? [item] : [];
     }
+    const retrievedContentHash = createHash("sha256").update(item.text).digest("hex");
+    if (retrievedContentHash !== source.content_sha256) return [];
+
     return [{
       ...item,
       metadata: {
