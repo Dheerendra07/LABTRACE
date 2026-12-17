@@ -5,8 +5,8 @@ import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { databaseConfigured } from "../db/pool";
-import { verifyRetrievedEvidence } from "../db/research-repository";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
   addResearchDocuments,
   createResearchIndex,
@@ -153,7 +153,7 @@ researchRouter.post("/documents", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/query", requireAdminToken, async (req, res) => {
+researchRouter.post("/query", requireAdminToken, inferenceRateLimiter, async (req, res) => {
   const parsed = querySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
 
@@ -259,11 +259,11 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
   }
 }
 
-researchRouter.post("/index/pdf", requireAdminToken, receivePdf, (req, res) => {
+researchRouter.post("/index/pdf", requireAdminToken, uploadRateLimiter, receivePdf, (req, res) => {
   void ingestPdf(req, res, "create");
 });
 
-researchRouter.post("/documents/pdf", requireAdminToken, receivePdf, (req, res) => {
+researchRouter.post("/documents/pdf", requireAdminToken, uploadRateLimiter, receivePdf, (req, res) => {
   void ingestPdf(req, res, "add");
 });
 
@@ -397,7 +397,7 @@ researchRouter.post("/findings", requireAdminToken, async (req, res) => {
   }
 });
 
-researchRouter.post("/query/stream", requireAdminToken, async (req, res) => {
+researchRouter.post("/query/stream", requireAdminToken, inferenceRateLimiter, async (req, res) => {
   const parsed = querySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
 
