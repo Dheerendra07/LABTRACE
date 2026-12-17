@@ -204,7 +204,7 @@
       warning.textContent = messages.join(" ");
       warning.classList.toggle("hidden", messages.length === 0);
       lastRetrievedEvidence = result.retrievedEvidence || [];
-      $("saveAnswerFinding").disabled = result.status === "retrieval_only" || !accessToken || !lastRetrievedEvidence.some((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId));
+      $("saveAnswerFinding").disabled = result.status === "retrieval_only" || !accessToken || !lastRetrievedEvidence.some((item) => item.sourceKey && /^[0-9a-f-]{36}$/i.test(item.sourceId));
       renderEvidence(lastRetrievedEvidence.length ? lastRetrievedEvidence : result.citations || []);
       $("answerPanel").classList.remove("hidden");
     };
@@ -485,7 +485,7 @@
   $("saveAnswerFinding").addEventListener("click", async () => {
     const statement = $("answerText").textContent.trim();
     const evidence = lastRetrievedEvidence
-      .filter((item) => /^[0-9a-f-]{36}$/i.test(item.sourceId))
+      .filter((item) => item.sourceKey && /^[0-9a-f-]{36}$/i.test(item.sourceId))
       .map((item) => ({ chunkId: item.sourceId, evidenceRole: "context" }));
     if (statement.length < 10 || evidence.length === 0) {
       toast("This answer does not have database-linked PDF evidence to save.");
