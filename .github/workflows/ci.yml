@@ -15,6 +15,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://labtrace:labtrace_ci_password@localhost:5432/labtrace
       LABTRACE_WORKSPACE_NAME: LABTRACE CI Workspace
+      LABTRACE_ADMIN_TOKEN: ci-test-placeholder-1234567890-abcdefghi
     services:
       postgres:
         image: pgvector/pgvector:pg16
