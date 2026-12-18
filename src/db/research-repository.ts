@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PreparedPdf } from "../services/pdf-ingestion";
+import type { ResearchDocumentInput } from "../services/moss";
 import { databaseConfigured, requireDatabase, withTransaction } from "./pool";
 
 export interface SourceSummary {
@@ -13,6 +14,9 @@ export interface SourceSummary {
   byteSize: number;
   version: number;
   chunkCount: number;
+  mossSyncStatus: "pending" | "synced" | "failed";
+  mossSyncAttempts: number;
+  mossSyncLastError: string | null;
   ingestedAt: string;
 }
 
@@ -209,6 +213,85 @@ export async function getPdfSourceStorageInfo(
   };
 }
 
+export async function getPdfChunksForMossSync(
+  versionId: string,
+  workspaceId: string
+): Promise<ResearchDocumentInput[]> {
+  const db = await requireDatabase();
+  const result = await db.query<{
+    id: string;
+    content: string;
+    title: string;
+    file_name: string;
+    source_sha256: string;
+    storage_key: string;
+    version_id: string;
+    content_sha256: string;
+    page_start: number | null;
+    ordinal: number;
+  }>(
+    `SELECT dc.id, dc.content, d.title,
+            dv.source_file_name AS file_name, dv.sha256 AS source_sha256,
+            dv.storage_key, dv.id AS version_id, dc.content_sha256,
+            dc.page_start, dc.ordinal
+     FROM document_chunks dc
+     JOIN document_versions dv
+       ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
+     JOIN documents d
+       ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+     WHERE dv.workspace_id = $1 AND dv.id = $2
+     ORDER BY dc.ordinal ASC`,
+    [workspaceId, versionId]
+  );
+
+  return result.rows.map((row) => ({
+    id: row.id,
+    text: row.content,
+    metadata: {
+      title: row.title,
+      source_key: row.storage_key.slice(row.storage_key.lastIndexOf("/") + 1).replace(/\\.pdf$/i, ""),
+      source_sha256: row.source_sha256.trim(),
+      version_id: row.version_id,
+      content_sha256: row.content_sha256.trim(),
+      original_file_name: row.file_name,
+      page: row.page_start === null ? "" : String(row.page_start),
+      chunk_index: String(row.ordinal),
+      source_type: "uploaded_pdf"
+    }
+  }));
+}
+
+export async function recordMossSyncResult(input: {
+  versionId: string;
+  workspaceId: string;
+  status: "pending" | "synced" | "failed";
+  errorCode?: string;
+  actorUserId?: string;
+}): Promise<void> {
+  await withTransaction(async (client) => {
+    const updated = await client.query(
+      `UPDATE document_versions
+       SET moss_sync_status = $3,
+           moss_sync_attempts = moss_sync_attempts + CASE WHEN $3 = 'pending' THEN 0 ELSE 1 END,
+           moss_synced_at = CASE WHEN $3 = 'synced' THEN now() ELSE NULL END,
+           moss_sync_last_error = CASE WHEN $3 = 'failed' THEN $4 ELSE NULL END
+       WHERE id = $1 AND workspace_id = $2
+       RETURNING id`,
+      [input.versionId, input.workspaceId, input.status, input.errorCode ?? null]
+    );
+    if (!updated.rowCount) throw new Error("Source version was not found in the active workspace.");
+
+    await client.query(
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.moss_sync_updated', 'document_version', $3, $4::jsonb)`,
+      [input.workspaceId, input.actorUserId ?? null, input.versionId, JSON.stringify({
+        status: input.status,
+        errorCode: input.errorCode ?? null
+      })]
+    );
+  });
+}
+
 export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boolean> {
   const db = await requireDatabase();
   const result = await db.query(
@@ -241,20 +324,26 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     byte_size: string;
     version_number: number;
     chunk_count: string;
+    moss_sync_status: "pending" | "synced" | "failed";
+    moss_sync_attempts: number;
+    moss_sync_last_error: string | null;
     ingested_at: Date;
   }>(
     `SELECT d.id,
             left(regexp_replace(dv.storage_key, '^.*/', ''), length(regexp_replace(dv.storage_key, '^.*/', '')) - 4) AS source_key,
             dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
-            dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
+            dv.version_number, COUNT(dc.id)::text AS chunk_count,
+            dv.moss_sync_status, dv.moss_sync_attempts, dv.moss_sync_last_error,
+            dv.ingested_at
      FROM documents d
      JOIN document_versions dv ON dv.workspace_id = d.workspace_id AND dv.document_id = d.id
      LEFT JOIN document_chunks dc ON dc.workspace_id = dv.workspace_id AND dc.document_version_id = dv.id
      JOIN workspaces w ON w.id = d.workspace_id
      WHERE w.is_default = TRUE
      GROUP BY d.id, dv.id, d.title, d.document_type, dv.storage_key,
-              dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number, dv.ingested_at
+              dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number,
+              dv.moss_sync_status, dv.moss_sync_attempts, dv.moss_sync_last_error, dv.ingested_at
      ORDER BY dv.ingested_at DESC
      LIMIT 200`
   );
@@ -270,6 +359,9 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     byteSize: Number(row.byte_size),
     version: row.version_number,
     chunkCount: Number(row.chunk_count),
+    mossSyncStatus: row.moss_sync_status,
+    mossSyncAttempts: row.moss_sync_attempts,
+    mossSyncLastError: row.moss_sync_last_error,
     ingestedAt: row.ingested_at.toISOString()
   }));
 }
