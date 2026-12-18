@@ -31,7 +31,7 @@ export function buildOriginalPdfStorageKey(workspaceId: string, sourceKey: strin
 }
 
 export function isSafeOriginalPdfStorageKey(key: string): boolean {
-  return /^workspaces\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}-[0-9a-f]{12}\/sources\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}-[0-9a-f]{12}\.pdf$/i.test(key);
+  return /^workspaces\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/sources\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.pdf$/i.test(key);
 }
 
 function localFilePath(key: string): string {
