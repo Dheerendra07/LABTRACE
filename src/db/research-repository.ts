@@ -45,7 +45,11 @@ export async function persistPdfSource(
   return await withTransaction(async (client) => {
     const workspaceId = activeWorkspaceId ?? await getDefaultWorkspaceId(client);
     const documentId = existingDocumentId ?? prepared.sourceKey;
-    const storageKey = suppliedStorageKey ?? `workspaces/${workspaceId}/sources/${prepared.sourceKey}.pdf`;
+    const expectedStorageKey = `workspaces/${workspaceId}/sources/${prepared.sourceKey}.pdf`;
+    const storageKey = suppliedStorageKey ?? expectedStorageKey;
+    if (storageKey !== expectedStorageKey) {
+      throw new Error("Original PDF storage key must be scoped to the active workspace and source.");
+    }
 
     if (existingDocumentId) {
       const existing = await client.query<{ id: string }>(
@@ -177,6 +181,32 @@ export async function getPdfStorageKeyBySourceKey(
     [workspaceId, `workspaces/${workspaceId}/sources/${sourceKey}.pdf`]
   );
   return result.rows[0]?.storage_key ?? null;
+}
+
+export async function getPdfSourceStorageInfo(
+  sourceKey: string,
+  workspaceId: string
+): Promise<{ storageKey: string; sha256: string; byteSize: number } | null> {
+  const db = await requireDatabase();
+  const result = await db.query<{
+    storage_key: string;
+    sha256: string;
+    byte_size: string;
+  }>(
+    `SELECT storage_key, sha256, byte_size
+     FROM document_versions
+     WHERE workspace_id = $1
+       AND storage_key = $2
+     LIMIT 1`,
+    [workspaceId, `workspaces/${workspaceId}/sources/${sourceKey}.pdf`]
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    storageKey: row.storage_key,
+    sha256: row.sha256.trim(),
+    byteSize: Number(row.byte_size)
+  };
 }
 
 export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boolean> {
