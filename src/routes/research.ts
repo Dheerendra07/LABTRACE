@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfStorageKeyBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfSourceStorageInfo, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
 import { requireResearcherRole, requireSession, type LabtracePrincipal } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
@@ -312,15 +313,21 @@ researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
   }
   const principal = res.locals.labtracePrincipal as LabtracePrincipal;
   try {
-    const storageKey = await getPdfStorageKeyBySourceKey(sourceKey, principal.workspaceId);
-    if (!storageKey) {
+    const source = await getPdfSourceStorageInfo(sourceKey, principal.workspaceId);
+    if (!source) {
       res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
       return;
     }
-    const buffer = await readOriginalPdf(storageKey);
+    const buffer = await readOriginalPdf(source.storageKey);
+    const digest = createHash("sha256").update(buffer).digest("hex");
+    if (buffer.byteLength !== source.byteSize || digest !== source.sha256) {
+      res.status(500).json({ error: { code: "SOURCE_INTEGRITY_CHECK_FAILED", message: "The stored original failed its integrity check." } });
+      return;
+    }
     res.type("application/pdf");
     res.setHeader("Content-Disposition", "inline");
     res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.send(buffer);
   } catch {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in private storage." } });
