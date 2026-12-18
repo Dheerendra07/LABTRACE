@@ -23,6 +23,11 @@ import {
 } from "../services/pdf-ingestion";
 import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
 
+function getAuditActorId(principal: LabtracePrincipal): string | undefined {
+  // The non-production legacy bearer principal is synthetic, not a persisted user.
+  return principal.bootstrap ? undefined : principal.userId;
+}
+
 export const researchRouter = Router();
 
 const pdfUploadHandler = multer({
@@ -215,6 +220,7 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     return;
   }
   const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+  const actorUserId = getAuditActorId(principal);
 
   const requestedDocumentId = typeof req.body?.documentId === "string" && req.body.documentId.trim()
     ? req.body.documentId.trim()
@@ -254,13 +260,13 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
         req.file.originalname,
         req.file.buffer.length,
         requestedDocumentId,
-        principal.userId
+        actorUserId
       );
       if (mode === "create") await createResearchIndex(prepared.documents);
       else await addResearchDocuments(prepared.documents);
     } catch (error) {
       await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
-      if (persisted) await deletePdfSource(persisted, principal.userId).catch(() => undefined);
+      if (persisted) await deletePdfSource(persisted, actorUserId).catch(() => undefined);
       throw error;
     }
 
@@ -360,7 +366,7 @@ researchRouter.post("/experiments", requireSession, requireResearcherRole, async
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
   try {
     const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    const result = await createExperiment(parsed.data, principal.userId);
+    const result = await createExperiment(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", experiment: result });
   } catch (error) {
     handleError(res, error);
@@ -372,7 +378,7 @@ researchRouter.post("/entities", requireSession, requireResearcherRole, async (r
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
   try {
     const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    const result = await createResearchEntity(parsed.data, principal.userId);
+    const result = await createResearchEntity(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", entity: result });
   } catch (error) {
     handleError(res, error);
@@ -387,7 +393,7 @@ researchRouter.post("/relationships", requireSession, requireResearcherRole, asy
   }
   try {
     const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    const result = await createResearchRelation(parsed.data, principal.userId);
+    const result = await createResearchRelation(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", relationship: result });
   } catch (error) {
     handleError(res, error);
@@ -426,7 +432,7 @@ researchRouter.post("/findings", requireSession, requireResearcherRole, async (r
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
   try {
     const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    const result = await createFinding(parsed.data, principal.userId);
+    const result = await createFinding(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", finding: result });
   } catch (error) {
     handleError(res, error);
