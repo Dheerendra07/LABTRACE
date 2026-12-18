@@ -103,6 +103,19 @@ dbDescribe("PostgreSQL research repository", () => {
       source.mossSyncAttempts === 1
     )).toBe(true);
 
+    await recordMossSyncResult({
+      versionId: persisted.versionId,
+      workspaceId: persisted.workspaceId,
+      status: "failed",
+      errorCode: "MOSS_INDEX_SYNC_FAILED"
+    });
+    const failedSyncSources = await listPdfSources();
+    expect(failedSyncSources.find((source) => source.versionId === persisted.versionId)).toMatchObject({
+      mossSyncStatus: "failed",
+      mossSyncAttempts: 2,
+      mossSyncLastError: "MOSS_INDEX_SYNC_FAILED"
+    });
+
     const documentSearch = await retrieveDatabaseEvidence("retrieval experiment outcome", 5);
     const documentHit = documentSearch.find((item) => item.id === chunkId);
     expect(documentHit?.metadata.source_type).toBe("uploaded_pdf");
