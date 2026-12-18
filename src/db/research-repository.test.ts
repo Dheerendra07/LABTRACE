@@ -6,6 +6,7 @@ import {
   createResearchEntity,
   createResearchRelation,
   deletePdfSource,
+  getPdfSourceStorageInfo,
   getPdfStorageKeyBySourceKey,
   getPdfVersionBySourceKey,
   getResearchGraph,
@@ -72,6 +73,11 @@ dbDescribe("PostgreSQL research repository", () => {
     createdSources.push(persisted);
     expect(persisted.storageKey).toBe(`workspaces/${persisted.workspaceId}/sources/${sourceKey}.pdf`);
     expect(await getPdfStorageKeyBySourceKey(sourceKey, persisted.workspaceId)).toBe(persisted.storageKey);
+    expect(await getPdfSourceStorageInfo(sourceKey, persisted.workspaceId)).toMatchObject({
+      storageKey: persisted.storageKey,
+      sha256: hash,
+      byteSize: 2048
+    });
 
     const sources = await listPdfSources();
     expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
