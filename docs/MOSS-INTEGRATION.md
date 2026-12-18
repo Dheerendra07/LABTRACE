@@ -32,6 +32,16 @@ Use only a local terminal or trusted deployment environment. Do not paste secret
 4. Verify the response's citation source IDs and page metadata against the original documents.
 5. Record request ID, model, retrieval latency, inference latency (to be added) and actual usage from the Moss dashboard.
 
+## Durable indexing behaviour
+
+PostgreSQL source versions/chunks and the private original-file store are canonical. Moss indexing is an optional secondary synchronization step:
+- If Moss is configured and indexing succeeds, the source version is marked `synced`.
+- If Moss is not configured, the version remains `pending` and PostgreSQL full-text retrieval remains usable.
+- If Moss indexing fails, the PDF and PostgreSQL chunks are kept; the version is marked `failed`.
+- The Source Library exposes the state and a researcher can retry with `POST /api/v1/research/documents/:versionId/moss-sync`.
+
+This is durable state plus a manual retry path, not an automatic background worker. An outbox dispatcher, retry schedule and dead-letter queue remain future work.
+
 ## Known limitations
 - Selectable-text PDF parsing and page-aware chunk extraction are implemented in the API upload routes. Uploads are capped at 15 MB, 200 pages and 500 chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. DOCX ingestion is not implemented.
 - Citation validation checks label membership, not semantic entailment. A future verifier must check each claim against its supporting source and allow abstention.
