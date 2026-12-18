@@ -93,7 +93,8 @@ Both routes use the same source-provenance and checksum verification. The resear
 The response includes the generated answer, recognized citation labels, retrieved evidence references, retrieval latency, model ID and a warning when the model does not cite a known label.
 
 ### Research memory APIs
-- `GET /api/v1/research/documents` — list persisted PDF sources and indexed chunks.
+- `GET /api/v1/research/documents` — list persisted PDF sources, indexed chunks and per-version Moss sync state.
+- `POST /api/v1/research/documents/:versionId/moss-sync` — retry Moss index synchronization for one source version after configuring provider credentials.
 - `GET /api/v1/research/experiments`, `POST /api/v1/research/experiments` — record and list outcomes.
 - `POST /api/v1/research/entities`, `POST /api/v1/research/relationships`, `GET /api/v1/research/graph` — build and inspect the research graph.
 - `GET /api/v1/research/findings`, `POST /api/v1/research/findings` — store claims linked to exact evidence chunk UUIDs.
