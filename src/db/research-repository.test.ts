@@ -221,6 +221,32 @@ dbDescribe("PostgreSQL research repository", () => {
     });
   });
 
+  it("records the authenticated actor on research write audit events", async () => {
+    const actorId = randomUUID();
+    const experiment = await createExperiment({
+      title: `Audit attribution fixture ${randomUUID()}`,
+      outcomeStatus: "inconclusive",
+      isSynthetic: true
+    }, actorId);
+    createdExperiments.push(experiment.id);
+
+    const audit = await pool!.query<{
+      actor_user_id: string | null;
+      created_by: string | null;
+    }>(
+      `SELECT ae.actor_user_id, e.created_by
+       FROM audit_events ae
+       JOIN experiments e ON e.id = ae.resource_id
+       WHERE ae.action = 'experiment.created' AND ae.resource_id = $1
+       ORDER BY ae.id DESC
+       LIMIT 1`,
+      [experiment.id]
+    );
+
+    expect(audit.rows[0]?.actor_user_id).toBe(actorId);
+    expect(audit.rows[0]?.created_by).toBe(actorId);
+  });
+
   it("connects graph entities within the default workspace", async () => {
     const questionName = `Synthetic question ${randomUUID()}`;
     const question = await createResearchEntity({
