@@ -33,7 +33,7 @@ Use only a local terminal or trusted deployment environment. Do not paste secret
 5. Record request ID, model, retrieval latency, inference latency (to be added) and actual usage from the Moss dashboard.
 
 ## Known limitations
-- No PDF/DOCX parser is wired yet. The index endpoint accepts already-extracted text chunks only.
+- Selectable-text PDF parsing and page-aware chunk extraction are implemented in the API upload routes. Uploads are capped at 15 MB, 200 pages and 500 chunks. Scanned/image-only PDFs are rejected because OCR is not enabled. DOCX ingestion is not implemented.
 - Citation validation checks label membership, not semantic entailment. A future verifier must check each claim against its supporting source and allow abstention.
 - The bootstrap token is not a replacement for application authentication or workspace-level access control.
 - Moss inference quota and project limits must be checked in the provider dashboard.
