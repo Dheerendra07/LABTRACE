@@ -9,6 +9,8 @@ import {
   getPdfSourceStorageInfo,
   getPdfStorageKeyBySourceKey,
   getPdfVersionBySourceKey,
+  getPdfChunksForMossSync,
+  recordMossSyncResult,
   getResearchGraph,
   listExperiments,
   listFindings,
@@ -78,9 +80,28 @@ dbDescribe("PostgreSQL research repository", () => {
       sha256: hash,
       byteSize: 2048
     });
+    const syncChunks = await getPdfChunksForMossSync(persisted.versionId, persisted.workspaceId);
+    expect(syncChunks).toHaveLength(1);
+    expect(syncChunks[0]).toMatchObject({
+      id: chunkId,
+      text: chunkText,
+      metadata: { source_key: sourceKey, page: "1", source_type: "uploaded_pdf" }
+    });
+    await recordMossSyncResult({
+      versionId: persisted.versionId,
+      workspaceId: persisted.workspaceId,
+      status: "synced"
+    });
 
     const sources = await listPdfSources();
-    expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
+    expect(sources.some((source) =>
+      source.id === sourceKey &&
+      source.version === 1 &&
+      source.sourceKey === sourceKey &&
+      source.chunkCount === 1 &&
+      source.mossSyncStatus === "synced" &&
+      source.mossSyncAttempts === 1
+    )).toBe(true);
 
     const documentSearch = await retrieveDatabaseEvidence("retrieval experiment outcome", 5);
     const documentHit = documentSearch.find((item) => item.id === chunkId);
