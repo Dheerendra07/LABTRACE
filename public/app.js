@@ -76,12 +76,12 @@
       $("databaseDetail").textContent = state.databaseConnected ? "PostgreSQL is reachable" : state.databaseConfigured ? "Configured but not reachable" : "DATABASE_URL is missing";
       const storageMode = state.originalFileStorage;
       $("storageValue").textContent = storageMode === "s3_compatible"
-        ? "Private bucket"
+        ? "Configured"
         : storageMode === "local_development_only"
           ? "Local development"
           : "Not configured";
       $("storageDetail").textContent = storageMode === "s3_compatible"
-        ? "S3-compatible · server-side access"
+        ? "S3 credentials present · access not yet verified"
         : storageMode === "local_development_only"
           ? "Local-only · not durable"
           : "Production uploads disabled until configured";
