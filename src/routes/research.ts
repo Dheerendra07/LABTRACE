@@ -267,17 +267,34 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
         principal.workspaceId,
         storageKey
       );
-      if (mode === "create") await createResearchIndex(prepared.documents);
-      else await addResearchDocuments(prepared.documents);
     } catch (error) {
       if (storageKey) await removeOriginalPdf(storageKey).catch(() => undefined);
-      if (persisted) await deletePdfSource(persisted, actorUserId).catch(() => undefined);
       throw error;
     }
 
+    let mossSync: "synced" | "not_configured" | "failed" = "not_configured";
+    if (hasMossCredentials()) {
+      try {
+        if (mode === "create") await createResearchIndex(prepared.documents);
+        else await addResearchDocuments(prepared.documents);
+        mossSync = "synced";
+      } catch (error) {
+        mossSync = "failed";
+        console.error(JSON.stringify({
+          level: "error",
+          event: "research.moss_index_sync_failed",
+          requestId: String(res.locals.requestId ?? "unknown"),
+          sourceKey: prepared.sourceKey,
+          errorName: error instanceof Error ? error.name : "UnknownError"
+        }));
+      }
+    }
+
     res.status(mode === "create" ? 201 : 202).json({
-      status: mode === "create" ? "indexed" : "accepted",
-      index: env.MOSS_INDEX_NAME,
+      status: mossSync === "synced" ? (mode === "create" ? "indexed" : "accepted") : "stored",
+      mossSync,
+      canonicalStore: "postgresql_and_private_object_storage",
+      index: mossSync === "synced" ? env.MOSS_INDEX_NAME : null,
       source: {
         id: persisted.documentId,
         sourceKey: persisted.sourceKey,
