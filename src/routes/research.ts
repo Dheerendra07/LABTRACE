@@ -363,8 +363,16 @@ researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.send(buffer);
-  } catch {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in private storage." } });
+  } catch (error) {
+    const missing = error instanceof Error && error.message === "Original PDF object was not found.";
+    res.status(missing ? 404 : 502).json({
+      error: {
+        code: missing ? "SOURCE_NOT_FOUND" : "ORIGINAL_STORAGE_UNAVAILABLE",
+        message: missing
+          ? "Original PDF was not found in private storage."
+          : "Private original-file storage is temporarily unavailable."
+      }
+    });
   }
 });
 
