@@ -599,6 +599,8 @@
         title.textContent = source.title;
         const meta = document.createElement("small");
         meta.textContent = `${source.fileName} · v${source.version} · ${source.chunkCount} chunks · ${(source.byteSize / 1024 / 1024).toFixed(2)} MB`;
+        const syncState = document.createElement("small");
+        syncState.textContent = `MOSS SYNC ${String(source.mossSyncStatus || "pending").toUpperCase()} · ATTEMPTS ${Number(source.mossSyncAttempts || 0)}`;
         const checksum = document.createElement("code");
         checksum.textContent = `SHA-256 ${source.sha256}`;
         const open = document.createElement("button");
@@ -628,7 +630,27 @@
           $("existingDocumentId").focus();
           toast(`Next upload will be saved as a new version of ${source.title}.`);
         });
-        card.append(title, meta, documentId, checksum, open, nextVersion);
+        card.append(title, meta, syncState);
+        if (source.mossSyncStatus !== "synced") {
+          const syncButton = document.createElement("button");
+          syncButton.className = "text-button";
+          syncButton.textContent = source.mossSyncStatus === "failed" ? "Retry Moss sync" : "Sync to Moss";
+          syncButton.addEventListener("click", async () => {
+            syncButton.disabled = true;
+            syncButton.textContent = "Syncing…";
+            try {
+              await api(`/api/v1/research/documents/${source.versionId}/moss-sync`, { method: "POST" });
+              toast("Source version synchronized to Moss.");
+              await loadSources();
+            } catch (error) {
+              toast(error.message);
+              syncButton.disabled = false;
+              syncButton.textContent = "Retry Moss sync";
+            }
+          });
+          card.append(syncButton);
+        }
+        card.append(documentId, checksum, open, nextVersion);
         host.append(card);
       }
     } catch (error) {
