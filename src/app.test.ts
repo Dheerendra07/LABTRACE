@@ -60,6 +60,8 @@ describe("LABTRACE API", () => {
       expect(body).not.toHaveProperty("projectKey");
       expect(body).not.toHaveProperty("apiKey");
       expect(body).toHaveProperty("databaseConnected");
+      expect(["s3_compatible", "local_development_only", "disabled_missing_configuration"])
+        .toContain(body.originalFileStorage);
     });
   });
 
