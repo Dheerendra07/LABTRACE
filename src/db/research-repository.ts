@@ -18,7 +18,9 @@ export interface SourceSummary {
 
 export interface PersistedPdfVersion {
   documentId: string;
+  workspaceId: string;
   sourceKey: string;
+  storageKey: string;
   versionId: string;
   versionNumber: number;
 }
@@ -36,11 +38,14 @@ export async function persistPdfSource(
   originalName: string,
   byteSize: number,
   existingDocumentId?: string,
-  actorUserId?: string
+  actorUserId?: string,
+  activeWorkspaceId?: string,
+  suppliedStorageKey?: string
 ): Promise<PersistedPdfVersion> {
   return await withTransaction(async (client) => {
-    const workspaceId = await getDefaultWorkspaceId(client);
+    const workspaceId = activeWorkspaceId ?? await getDefaultWorkspaceId(client);
     const documentId = existingDocumentId ?? prepared.sourceKey;
+    const storageKey = suppliedStorageKey ?? `workspaces/${workspaceId}/sources/${prepared.sourceKey}.pdf`;
 
     if (existingDocumentId) {
       const existing = await client.query<{ id: string }>(
@@ -74,7 +79,7 @@ export async function persistPdfSource(
         documentId,
         versionNumber,
         prepared.sha256,
-        `${prepared.sourceKey}.pdf`,
+        storageKey,
         byteSize,
         originalName
       ]
@@ -116,7 +121,9 @@ export async function persistPdfSource(
 
     return {
       documentId,
+      workspaceId,
       sourceKey: prepared.sourceKey,
+      storageKey,
       versionId: prepared.versionId,
       versionNumber
     };
@@ -128,7 +135,7 @@ export async function deletePdfSource(
   actorUserId?: string
 ): Promise<void> {
   await withTransaction(async (client) => {
-    const workspaceId = await getDefaultWorkspaceId(client);
+    const workspaceId = persisted.workspaceId;
     await client.query(
       "DELETE FROM document_versions WHERE id = $1 AND document_id = $2 AND workspace_id = $3",
       [persisted.versionId, persisted.documentId, workspaceId]
@@ -156,6 +163,22 @@ export async function deletePdfSource(
   });
 }
 
+export async function getPdfStorageKeyBySourceKey(
+  sourceKey: string,
+  workspaceId: string
+): Promise<string | null> {
+  const db = await requireDatabase();
+  const result = await db.query<{ storage_key: string }>(
+    `SELECT storage_key
+     FROM document_versions
+     WHERE workspace_id = $1
+       AND storage_key = $2
+     LIMIT 1`,
+    [workspaceId, `workspaces/${workspaceId}/sources/${sourceKey}.pdf`]
+  );
+  return result.rows[0]?.storage_key ?? null;
+}
+
 export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boolean> {
   const db = await requireDatabase();
   const result = await db.query(
@@ -164,9 +187,13 @@ export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boole
      JOIN documents d
        ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
      JOIN workspaces w ON w.id = d.workspace_id
-     WHERE w.is_default = TRUE AND dv.storage_key = $1
+     WHERE w.is_default = TRUE
+       AND dv.storage_key IN (
+         $1,
+         'workspaces/' || w.id::text || '/sources/' || $2 || '.pdf'
+       )
      LIMIT 1`,
-    [`${sourceKey}.pdf`]
+    [`${sourceKey}.pdf`, sourceKey]
   );
   return Boolean(result.rows[0]);
 }
@@ -186,7 +213,8 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     chunk_count: string;
     ingested_at: Date;
   }>(
-    `SELECT d.id, left(dv.storage_key, length(dv.storage_key) - 4) AS source_key,
+    `SELECT d.id,
+            left(regexp_replace(dv.storage_key, '^.*/', ''), length(regexp_replace(dv.storage_key, '^.*/', '')) - 4) AS source_key,
             dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
             dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
