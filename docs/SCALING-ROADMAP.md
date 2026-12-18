@@ -9,8 +9,9 @@ A green Render liveness check only proves that the Node process is responding. I
 - The account layer contains first-owner bootstrap, password hashing, server-side sessions, CSRF validation, invitations and role checks.
 - PostgreSQL schema/migration scripts and synthetic CI benchmarks exist.
 - Render preview responds on `/health` and serves `/console/`.
+- On 18 December, the reviewed Render Blueprint was applied; the existing preview service/database were adopted, startup migrations ran and PostgreSQL connectivity was verified.
 - Preview environment audit showed only `NODE_ENV`, `TRUST_PROXY_HOPS` and `UPLOAD_DIR`. Research status reported PostgreSQL not configured/not connected and Moss not configured. Auth status failed its DB dependency check.
-- Render has an explicit start-command override of `node dist/server.js`; this bypasses the Dockerfile migration command. Startup/migration execution must be corrected before relying on DB-backed features.
+- The previous Render start-command override was removed by the reviewed Blueprint; Dockerfile startup now runs the migration command before starting the API.
 - A Render Free PostgreSQL instance was created for preview and currently expires on 16 January 2027. It is temporary infrastructure, not durable production storage.
 
 ## Phase 0 — Honest, inspectable preview
@@ -19,18 +20,19 @@ A green Render liveness check only proves that the Node process is responding. I
 - [x] Fixed Moss native runtime mismatch by moving from Alpine/musl to Debian/glibc and installing optional native dependencies.
 - [x] Public `/health` liveness verified.
 - [x] Console route and module sections verified.
-- [ ] Correct Render start-command override; run migrations in a controlled release step or one-shot migration job.
-- [ ] Add a real `DATABASE_URL` to this exact service and confirm migrations.
+- [x] Correct Render start-command override and verify startup migrations.
+- [x] Wire the existing PostgreSQL resource into this exact service and confirm database connectivity.
 - [ ] Configure the bootstrap secret on this exact service and complete first-owner setup.
 - [ ] Configure Moss project ID/key on this exact service and run the manual live smoke workflow.
-- [ ] Replace container-local PDF storage with private object storage before important uploads.
+- [x] Implement an S3-compatible private object-storage adapter, workspace-scoped keys, production fail-closed behaviour and checksum verification on download.
+- [ ] Configure the real private bucket and least-privilege credentials in Render; verify upload/download survives redeploy and perform a restore test.
 - [ ] Re-check auth, upload, retrieval, source download and persistence after deployment.
 
 **Release gate:** DB connected, migrations recorded, first-owner bootstrap closed, authenticated console works, provider status explicit, uploads survive redeploy.
 
 ## Phase 1 — Product-quality MVP
 
-Pass explicit workspace context through every service/repository method; add cross-workspace tests for all endpoints; private object storage with encryption/versioning/signed URLs/lifecycle; idempotent ingestion jobs; malware scanning and controlled OCR; source retry/cancel/reprocess/archive/delete; account recovery and privileged MFA; audit export/retention/deletion; PostgreSQL + fake-provider end-to-end tests.
+Pass explicit workspace context through every service/repository method; add cross-workspace tests for all endpoints; complete object-storage rollout with encryption, provider retention/versioning and backups; idempotent ingestion jobs; malware scanning and controlled OCR; source retry/cancel/reprocess/archive/delete; account recovery and privileged MFA; audit export/retention/deletion; PostgreSQL + fake-provider end-to-end tests.
 
 **Release gate:** tenant isolation, storage durability, restore test, auth/security review and evidence/citation tests pass.
 
