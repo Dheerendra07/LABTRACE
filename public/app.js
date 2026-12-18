@@ -450,9 +450,14 @@
       const result = await api(mode === "create" ? "/api/v1/research/index/pdf" : "/api/v1/research/documents/pdf", {
         method: "POST", body
       });
+      const mossMessage = result.mossSync === "synced"
+        ? "Moss index synced."
+        : result.mossSync === "failed"
+          ? "Canonical PDF is stored; Moss indexing failed and needs a retry."
+          : "Canonical PDF is stored; database retrieval is available, but Moss is not configured.";
       $("uploadResult").textContent =
-        `Indexed ${result.source.chunksIndexed} chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. Document ID: ${result.source.id} · Version: v${result.source.version}. Source key: ${result.source.sourceKey}. SHA-256: ${result.source.sha256}.`;
-      toast("Research PDF indexed successfully.");
+        `Stored ${result.source.chunksIndexed} chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. ${mossMessage} Document ID: ${result.source.id} · Version: v${result.source.version}. Source key: ${result.source.sourceKey}. SHA-256: ${result.source.sha256}.`;
+      toast(result.mossSync === "synced" ? "Research PDF indexed successfully." : "Research PDF stored; Moss sync is not complete.");
     } catch (error) {
       $("uploadResult").textContent = `Processing failed: ${error.message}`;
       toast(error.message);
