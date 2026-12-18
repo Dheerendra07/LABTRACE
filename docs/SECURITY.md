@@ -18,7 +18,7 @@ Do not deploy it publicly until the remaining controls below are implemented and
 - API requests have a process-local rate limit; inference and PDF uploads have stricter limits.
 - Research writes persist the authenticated actor UUID in audit events; document, experiment and finding rows also retain `created_by` where available.
 - PDF uploads enforce a 15 MB, 200-page and 500-chunk cap and check the PDF magic header.
-- Original uploaded PDFs are written with owner-only file permissions on the local filesystem.
+- Original PDFs use workspace-scoped object keys and a private S3-compatible storage adapter with AWS Signature V4 requests; no public object URLs are exposed. Local filesystem fallback is development/test only.
 - RAG passages are matched against registered PostgreSQL chunk IDs and SHA-256 content checksums before answer generation.
 - Citation labels are restricted to the retrieved evidence set.
 - Security-sensitive package audit is part of CI.
@@ -36,7 +36,7 @@ Do not deploy it publicly until the remaining controls below are implemented and
 
 1. The system is still limited to one default workspace. Collaborator invitations are created as manually shared, single-use links; email ownership is not verified. Account recovery, MFA, workspace administration UI and general multi-workspace provisioning are not implemented.
 2. Rate limiting uses an in-memory store and is not shared between multiple server instances.
-3. Original files are stored on the API container filesystem. The current Render preview has no configured persistent disk or object-storage adapter, so uploaded originals may be lost on restart or redeploy even though PostgreSQL metadata remains. Do not upload irreplaceable or confidential research files until durable private object storage, backups and retention controls are configured.
+3. The private object-storage adapter is implemented but still requires a private bucket and least-privilege credentials. The current Render preview does not have those credentials configured, so production PDF uploads are rejected rather than stored on ephemeral container disk. Configure storage, lifecycle/retention, versioning and backups before enabling research uploads.
 4. There is no malware scanning or OCR pipeline for uploaded files.
 5. There is no semantic entailment verifier. Citation membership and source checksums establish provenance, not that every generated claim is logically supported.
 6. Audit events are stored in PostgreSQL and now identify the actor for research write routes, but they do not yet have a retention/export policy, immutable archival or tamper-evident external sink.
