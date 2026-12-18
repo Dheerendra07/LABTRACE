@@ -6,6 +6,7 @@ import {
   createResearchEntity,
   createResearchRelation,
   deletePdfSource,
+  getPdfStorageKeyBySourceKey,
   getPdfVersionBySourceKey,
   getResearchGraph,
   listExperiments,
@@ -69,6 +70,8 @@ dbDescribe("PostgreSQL research repository", () => {
 
     const persisted = await persistPdfSource(prepared, "labtrace-db-test.pdf", 2048);
     createdSources.push(persisted);
+    expect(persisted.storageKey).toBe(`workspaces/${persisted.workspaceId}/sources/${sourceKey}.pdf`);
+    expect(await getPdfStorageKeyBySourceKey(sourceKey, persisted.workspaceId)).toBe(persisted.storageKey);
 
     const sources = await listPdfSources();
     expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
