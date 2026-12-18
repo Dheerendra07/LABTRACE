@@ -35,7 +35,8 @@ export async function persistPdfSource(
   prepared: PreparedPdf,
   originalName: string,
   byteSize: number,
-  existingDocumentId?: string
+  existingDocumentId?: string,
+  actorUserId?: string
 ): Promise<PersistedPdfVersion> {
   return await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -51,9 +52,9 @@ export async function persistPdfSource(
       }
     } else {
       await client.query(
-        `INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
-         VALUES ($1, $2, $3, 'paper', $4)`,
-        [documentId, workspaceId, prepared.title, originalName]
+        `INSERT INTO documents (id, workspace_id, title, document_type, source_uri, created_by)
+         VALUES ($1, $2, $3, 'paper', $4, $5)`,
+        [documentId, workspaceId, prepared.title, originalName, actorUserId ?? null]
       );
     }
 
@@ -100,9 +101,9 @@ export async function persistPdfSource(
     }
 
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingested', 'document_version', $2, $3::jsonb)`,
-      [workspaceId, prepared.versionId, JSON.stringify({
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.version_ingested', 'document_version', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, prepared.versionId, JSON.stringify({
         documentId,
         versionNumber,
         sourceKey: prepared.sourceKey,
@@ -123,7 +124,8 @@ export async function persistPdfSource(
 }
 
 export async function deletePdfSource(
-  persisted: PersistedPdfVersion
+  persisted: PersistedPdfVersion,
+  actorUserId?: string
 ): Promise<void> {
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -143,9 +145,9 @@ export async function deletePdfSource(
     );
 
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingestion_rolled_back', 'document_version', $2, $3::jsonb)`,
-      [workspaceId, persisted.versionId, JSON.stringify({
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.version_ingestion_rolled_back', 'document_version', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, persisted.versionId, JSON.stringify({
         documentId: persisted.documentId,
         sourceKey: persisted.sourceKey,
         versionNumber: persisted.versionNumber
@@ -222,7 +224,7 @@ export async function createExperiment(input: {
   metrics?: Record<string, unknown>;
   environment?: Record<string, unknown>;
   isSynthetic?: boolean;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const db = await requireDatabase();
   const workspaceResult = await db.query<{ id: string }>(
     "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
@@ -234,18 +236,18 @@ export async function createExperiment(input: {
   await withTransaction(async (client) => {
     await client.query(
       `INSERT INTO experiments
-       (id, workspace_id, title, hypothesis, method_summary, outcome_status, metrics, environment, is_synthetic)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)`,
+       (id, workspace_id, title, hypothesis, method_summary, outcome_status, metrics, environment, is_synthetic, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)`,
       [
         id, workspaceId, input.title, input.hypothesis ?? null, input.methodSummary ?? null,
         input.outcomeStatus, JSON.stringify(input.metrics ?? {}),
-        JSON.stringify(input.environment ?? {}), input.isSynthetic ?? false
+        JSON.stringify(input.environment ?? {}), input.isSynthetic ?? false, actorUserId ?? null
       ]
     );
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'experiment.created', 'experiment', $2, $3::jsonb)`,
-      [workspaceId, id, JSON.stringify({ outcomeStatus: input.outcomeStatus, isSynthetic: input.isSynthetic ?? false })]
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'experiment.created', 'experiment', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ outcomeStatus: input.outcomeStatus, isSynthetic: input.isSynthetic ?? false })]
     );
   });
   return { id };
@@ -271,7 +273,7 @@ export async function createResearchEntity(input: {
   entityType: "question" | "hypothesis" | "method" | "dataset" | "model" | "metric" | "researcher" | "code_version";
   name: string;
   attributes?: Record<string, unknown>;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -280,8 +282,8 @@ export async function createResearchEntity(input: {
       [id, workspaceId, input.entityType, input.name, JSON.stringify(input.attributes ?? {})]
     );
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'entity.created','research_entity',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ entityType: input.entityType })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'entity.created','research_entity',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ entityType: input.entityType })]
     );
   });
   return { id };
@@ -293,7 +295,7 @@ export async function createResearchRelation(input: {
   relationType: string;
   evidenceChunkId?: string;
   confidence?: number;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -305,8 +307,8 @@ export async function createResearchRelation(input: {
        input.relationType, input.evidenceChunkId ?? null, input.confidence ?? null]
     );
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'relation.created','research_relation',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ relationType: input.relationType })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'relation.created','research_relation',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ relationType: input.relationType })]
     );
   });
   return { id };
@@ -347,13 +349,13 @@ export async function createFinding(input: {
     evidenceRole: "supports" | "contradicts" | "context";
     note?: string;
   }>;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
     await client.query(
-      "INSERT INTO findings (id, workspace_id, statement, status, source_kind) VALUES ($1,$2,$3,$4,$5)",
-      [id, workspaceId, input.statement, input.status, input.sourceKind]
+      "INSERT INTO findings (id, workspace_id, statement, status, source_kind, created_by) VALUES ($1,$2,$3,$4,$5,$6)",
+      [id, workspaceId, input.statement, input.status, input.sourceKind, actorUserId ?? null]
     );
 
     for (const item of input.evidence) {
@@ -365,8 +367,8 @@ export async function createFinding(input: {
     }
 
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'finding.created','finding',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ status: input.status, sourceKind: input.sourceKind, evidenceCount: input.evidence.length })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'finding.created','finding',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ status: input.status, sourceKind: input.sourceKind, evidenceCount: input.evidence.length })]
     );
   });
   return { id };
