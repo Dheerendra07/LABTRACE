@@ -292,7 +292,7 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
         await recordMossSyncResult({
           versionId: persisted.versionId,
           workspaceId: principal.workspaceId,
-          status: mossSync,
+          status: mossSync === "synced" ? "synced" : "failed",
           ...(mossSync === "failed" ? { errorCode: "MOSS_INDEX_SYNC_FAILED" } : {}),
           actorUserId
         });
