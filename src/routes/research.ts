@@ -5,7 +5,7 @@ import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
 import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
-import { requireResearcherRole, requireSession } from "../middleware/auth";
+import { requireResearcherRole, requireSession, type LabtracePrincipal } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
   addResearchDocuments,
@@ -214,6 +214,7 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     res.status(400).json({ error: { code: "PDF_REQUIRED", message: "Attach one PDF using the file field." } });
     return;
   }
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
 
   const requestedDocumentId = typeof req.body?.documentId === "string" && req.body.documentId.trim()
     ? req.body.documentId.trim()
@@ -252,13 +253,14 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
         prepared,
         req.file.originalname,
         req.file.buffer.length,
-        requestedDocumentId
+        requestedDocumentId,
+        principal.userId
       );
       if (mode === "create") await createResearchIndex(prepared.documents);
       else await addResearchDocuments(prepared.documents);
     } catch (error) {
       await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
-      if (persisted) await deletePdfSource(persisted).catch(() => undefined);
+      if (persisted) await deletePdfSource(persisted, principal.userId).catch(() => undefined);
       throw error;
     }
 
@@ -357,7 +359,8 @@ researchRouter.post("/experiments", requireSession, requireResearcherRole, async
   const parsed = experimentSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
   try {
-    const result = await createExperiment(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createExperiment(parsed.data, principal.userId);
     res.status(201).json({ status: "created", experiment: result });
   } catch (error) {
     handleError(res, error);
@@ -368,7 +371,8 @@ researchRouter.post("/entities", requireSession, requireResearcherRole, async (r
   const parsed = entitySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
   try {
-    const result = await createResearchEntity(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createResearchEntity(parsed.data, principal.userId);
     res.status(201).json({ status: "created", entity: result });
   } catch (error) {
     handleError(res, error);
@@ -382,7 +386,8 @@ researchRouter.post("/relationships", requireSession, requireResearcherRole, asy
     return validationError(res, "A research relationship must connect two different entities.");
   }
   try {
-    const result = await createResearchRelation(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createResearchRelation(parsed.data, principal.userId);
     res.status(201).json({ status: "created", relationship: result });
   } catch (error) {
     handleError(res, error);
@@ -420,7 +425,8 @@ researchRouter.post("/findings", requireSession, requireResearcherRole, async (r
   const parsed = findingSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
   try {
-    const result = await createFinding(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createFinding(parsed.data, principal.userId);
     res.status(201).json({ status: "created", finding: result });
   } catch (error) {
     handleError(res, error);
