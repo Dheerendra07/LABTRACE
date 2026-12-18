@@ -4,7 +4,7 @@ import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfSourceStorageInfo, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfChunksForMossSync, getPdfSourceStorageInfo, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, recordMossSyncResult, verifyRetrievedEvidence } from "../db/research-repository";
 import { requireResearcherRole, requireSession, type LabtracePrincipal } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
@@ -288,6 +288,23 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
           errorName: error instanceof Error ? error.name : "UnknownError"
         }));
       }
+      try {
+        await recordMossSyncResult({
+          versionId: persisted.versionId,
+          workspaceId: principal.workspaceId,
+          status: mossSync,
+          ...(mossSync === "failed" ? { errorCode: "MOSS_INDEX_SYNC_FAILED" } : {}),
+          actorUserId
+        });
+      } catch (error) {
+        console.error(JSON.stringify({
+          level: "error",
+          event: "research.moss_sync_state_write_failed",
+          requestId: String(res.locals.requestId ?? "unknown"),
+          versionId: persisted.versionId,
+          errorName: error instanceof Error ? error.name : "UnknownError"
+        }));
+      }
     }
 
     res.status(mode === "create" ? 201 : 202).json({
@@ -379,6 +396,45 @@ researchRouter.get("/documents", requireSession, async (_req, res) => {
   try {
     res.json({ documents: await listPdfSources() });
   } catch (error) {
+    handleError(res, error);
+  }
+});
+
+researchRouter.post("/documents/:versionId/moss-sync", requireSession, requireResearcherRole, async (req, res) => {
+  const versionId = req.params.versionId;
+  if (typeof versionId !== "string" || !z.string().uuid().safeParse(versionId).success) {
+    res.status(400).json({ error: { code: "INVALID_VERSION_ID", message: "versionId must be a valid UUID." } });
+    return;
+  }
+  if (!hasMossCredentials()) {
+    res.status(503).json({ error: { code: "MOSS_NOT_CONFIGURED", message: "Configure Moss server credentials before requesting index synchronization." } });
+    return;
+  }
+
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+  const actorUserId = getAuditActorId(principal);
+  try {
+    const documents = await getPdfChunksForMossSync(versionId, principal.workspaceId);
+    if (!documents.length) {
+      res.status(404).json({ error: { code: "SOURCE_VERSION_NOT_FOUND", message: "Source version was not found in the active workspace." } });
+      return;
+    }
+    await createResearchIndex(documents);
+    await recordMossSyncResult({
+      versionId,
+      workspaceId: principal.workspaceId,
+      status: "synced",
+      actorUserId
+    });
+    res.json({ status: "synced", versionId, chunksIndexed: documents.length, index: env.MOSS_INDEX_NAME });
+  } catch (error) {
+    await recordMossSyncResult({
+      versionId,
+      workspaceId: principal.workspaceId,
+      status: "failed",
+      errorCode: "MOSS_INDEX_SYNC_FAILED",
+      actorUserId
+    }).catch(() => undefined);
     handleError(res, error);
   }
 });
