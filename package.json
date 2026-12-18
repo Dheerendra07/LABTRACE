@@ -21,6 +21,7 @@
     "benchmark:postgres-rag": "tsx scripts/run-postgres-rag-benchmark.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1193.0",
     "@moss-js/moss": "^1.29.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
