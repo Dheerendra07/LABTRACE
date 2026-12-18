@@ -150,7 +150,7 @@ async function requestObject(
 function ensureStorageAvailable(): void {
   if (hasPrivateObjectStorageConfigured()) return;
   if (env.NODE_ENV === "production") {
-    throw new Error("PDF uploads are disabled until private object storage is configured. Set OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY.");
+    throw new Error("Private object storage is not configured. PDF uploads are disabled in production until OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY are set.");
   }
 }
 
