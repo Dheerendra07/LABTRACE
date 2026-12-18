@@ -1,10 +1,9 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfStorageKeyBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
 import { requireResearcherRole, requireSession, type LabtracePrincipal } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
@@ -16,11 +15,12 @@ import {
   type ResearchDocumentInput
 } from "../services/moss";
 import {
-  getOriginalPdfPath,
   persistOriginalPdf,
   preparePdf,
+  readOriginalPdf,
   removeOriginalPdf
 } from "../services/pdf-ingestion";
+import { getPrivateStorageMode } from "../services/private-object-storage";
 import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
 
 function getAuditActorId(principal: LabtracePrincipal): string | undefined {
@@ -100,6 +100,7 @@ researchRouter.get("/status", async (_req, res) => {
     indexName: env.MOSS_INDEX_NAME,
     model: env.MOSS_MODEL,
     bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32),
+    originalFileStorage: getPrivateStorageMode(),
     databaseConfigured,
     databaseConnected
   });
@@ -252,20 +253,23 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
   }
 
   let persisted: Awaited<ReturnType<typeof persistPdfSource>> | undefined;
+  let storageKey: string | undefined;
   try {
-    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
+    storageKey = await persistOriginalPdf(principal.workspaceId, prepared.sourceKey, req.file.buffer);
     try {
       persisted = await persistPdfSource(
         prepared,
         req.file.originalname,
         req.file.buffer.length,
         requestedDocumentId,
-        actorUserId
+        actorUserId,
+        principal.workspaceId,
+        storageKey
       );
       if (mode === "create") await createResearchIndex(prepared.documents);
       else await addResearchDocuments(prepared.documents);
     } catch (error) {
-      await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
+      if (storageKey) await removeOriginalPdf(storageKey).catch(() => undefined);
       if (persisted) await deletePdfSource(persisted, actorUserId).catch(() => undefined);
       throw error;
     }
@@ -306,18 +310,20 @@ researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
     return;
   }
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
   try {
-    const registered = await getPdfVersionBySourceKey(sourceKey);
-    if (!registered) {
+    const storageKey = await getPdfStorageKeyBySourceKey(sourceKey, principal.workspaceId);
+    if (!storageKey) {
       res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
       return;
     }
-    const filePath = getOriginalPdfPath(sourceKey);
-    await access(filePath);
+    const buffer = await readOriginalPdf(storageKey);
     res.type("application/pdf");
-    res.sendFile(filePath);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(buffer);
   } catch {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in private storage." } });
   }
 });
 
