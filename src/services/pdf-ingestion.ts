@@ -6,7 +6,6 @@ import {
   putOriginalPdf
 } from "./private-object-storage";
 import { PDFParse } from "pdf-parse";
-import { env } from "../config/env";
 import type { ResearchDocumentInput } from "./moss";
 
 const MAX_PDF_PAGES = 200;
