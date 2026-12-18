@@ -162,4 +162,4 @@ Monitor request/error rate, p50/p95/p99 latency, queue depth/age, retries, index
 
 ## 11. Current limits
 
-The current repository is still an MVP. It does not yet provide shared distributed rate limits, durable async ingestion, multi-region failover, private cloud object storage, OIDC/MFA, production SLO evidence or a completed 10M-user load test. See [SCALING-ROADMAP.md](./SCALING-ROADMAP.md) before making capacity claims.
+The current repository is still an MVP. It now contains an initial private S3-compatible object-storage adapter with workspace-scoped keys, server-side Signature V4 requests and checksum verification on download. The Render preview still needs a real private bucket and credentials before PDF uploads are enabled; provider backups, lifecycle rules and restore tests are not yet configured. Shared distributed rate limits, durable async ingestion, multi-region failover, OIDC/MFA, production SLO evidence and a completed 10M-user load test are also outstanding. See [SCALING-ROADMAP.md](./SCALING-ROADMAP.md) before making capacity claims.

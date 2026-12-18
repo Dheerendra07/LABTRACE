@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PreparedPdf } from "../services/pdf-ingestion";
+import type { ResearchDocumentInput } from "../services/moss";
 import { databaseConfigured, requireDatabase, withTransaction } from "./pool";
 
 export interface SourceSummary {
@@ -13,12 +14,17 @@ export interface SourceSummary {
   byteSize: number;
   version: number;
   chunkCount: number;
+  mossSyncStatus: "pending" | "synced" | "failed";
+  mossSyncAttempts: number;
+  mossSyncLastError: string | null;
   ingestedAt: string;
 }
 
 export interface PersistedPdfVersion {
   documentId: string;
+  workspaceId: string;
   sourceKey: string;
+  storageKey: string;
   versionId: string;
   versionNumber: number;
 }
@@ -35,11 +41,19 @@ export async function persistPdfSource(
   prepared: PreparedPdf,
   originalName: string,
   byteSize: number,
-  existingDocumentId?: string
+  existingDocumentId?: string,
+  actorUserId?: string,
+  activeWorkspaceId?: string,
+  suppliedStorageKey?: string
 ): Promise<PersistedPdfVersion> {
   return await withTransaction(async (client) => {
-    const workspaceId = await getDefaultWorkspaceId(client);
+    const workspaceId = activeWorkspaceId ?? await getDefaultWorkspaceId(client);
     const documentId = existingDocumentId ?? prepared.sourceKey;
+    const expectedStorageKey = `workspaces/${workspaceId}/sources/${prepared.sourceKey}.pdf`;
+    const storageKey = suppliedStorageKey ?? expectedStorageKey;
+    if (storageKey !== expectedStorageKey) {
+      throw new Error("Original PDF storage key must be scoped to the active workspace and source.");
+    }
 
     if (existingDocumentId) {
       const existing = await client.query<{ id: string }>(
@@ -51,9 +65,9 @@ export async function persistPdfSource(
       }
     } else {
       await client.query(
-        `INSERT INTO documents (id, workspace_id, title, document_type, source_uri)
-         VALUES ($1, $2, $3, 'paper', $4)`,
-        [documentId, workspaceId, prepared.title, originalName]
+        `INSERT INTO documents (id, workspace_id, title, document_type, source_uri, created_by)
+         VALUES ($1, $2, $3, 'paper', $4, $5)`,
+        [documentId, workspaceId, prepared.title, originalName, actorUserId ?? null]
       );
     }
 
@@ -73,7 +87,7 @@ export async function persistPdfSource(
         documentId,
         versionNumber,
         prepared.sha256,
-        `${prepared.sourceKey}.pdf`,
+        storageKey,
         byteSize,
         originalName
       ]
@@ -100,9 +114,9 @@ export async function persistPdfSource(
     }
 
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingested', 'document_version', $2, $3::jsonb)`,
-      [workspaceId, prepared.versionId, JSON.stringify({
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.version_ingested', 'document_version', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, prepared.versionId, JSON.stringify({
         documentId,
         versionNumber,
         sourceKey: prepared.sourceKey,
@@ -115,7 +129,9 @@ export async function persistPdfSource(
 
     return {
       documentId,
+      workspaceId,
       sourceKey: prepared.sourceKey,
+      storageKey,
       versionId: prepared.versionId,
       versionNumber
     };
@@ -123,10 +139,11 @@ export async function persistPdfSource(
 }
 
 export async function deletePdfSource(
-  persisted: PersistedPdfVersion
+  persisted: PersistedPdfVersion,
+  actorUserId?: string
 ): Promise<void> {
   await withTransaction(async (client) => {
-    const workspaceId = await getDefaultWorkspaceId(client);
+    const workspaceId = persisted.workspaceId;
     await client.query(
       "DELETE FROM document_versions WHERE id = $1 AND document_id = $2 AND workspace_id = $3",
       [persisted.versionId, persisted.documentId, workspaceId]
@@ -143,12 +160,133 @@ export async function deletePdfSource(
     );
 
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'document.version_ingestion_rolled_back', 'document_version', $2, $3::jsonb)`,
-      [workspaceId, persisted.versionId, JSON.stringify({
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.version_ingestion_rolled_back', 'document_version', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, persisted.versionId, JSON.stringify({
         documentId: persisted.documentId,
         sourceKey: persisted.sourceKey,
         versionNumber: persisted.versionNumber
+      })]
+    );
+  });
+}
+
+export async function getPdfStorageKeyBySourceKey(
+  sourceKey: string,
+  workspaceId: string
+): Promise<string | null> {
+  const db = await requireDatabase();
+  const result = await db.query<{ storage_key: string }>(
+    `SELECT storage_key
+     FROM document_versions
+     WHERE workspace_id = $1
+       AND storage_key = $2
+     LIMIT 1`,
+    [workspaceId, `workspaces/${workspaceId}/sources/${sourceKey}.pdf`]
+  );
+  return result.rows[0]?.storage_key ?? null;
+}
+
+export async function getPdfSourceStorageInfo(
+  sourceKey: string,
+  workspaceId: string
+): Promise<{ storageKey: string; sha256: string; byteSize: number } | null> {
+  const db = await requireDatabase();
+  const result = await db.query<{
+    storage_key: string;
+    sha256: string;
+    byte_size: string;
+  }>(
+    `SELECT storage_key, sha256, byte_size
+     FROM document_versions
+     WHERE workspace_id = $1
+       AND storage_key = $2
+     LIMIT 1`,
+    [workspaceId, `workspaces/${workspaceId}/sources/${sourceKey}.pdf`]
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    storageKey: row.storage_key,
+    sha256: row.sha256.trim(),
+    byteSize: Number(row.byte_size)
+  };
+}
+
+export async function getPdfChunksForMossSync(
+  versionId: string,
+  workspaceId: string
+): Promise<ResearchDocumentInput[]> {
+  const db = await requireDatabase();
+  const result = await db.query<{
+    id: string;
+    content: string;
+    title: string;
+    file_name: string;
+    source_sha256: string;
+    storage_key: string;
+    version_id: string;
+    content_sha256: string;
+    page_start: number | null;
+    ordinal: number;
+  }>(
+    `SELECT dc.id, dc.content, d.title,
+            dv.source_file_name AS file_name, dv.sha256 AS source_sha256,
+            dv.storage_key, dv.id AS version_id, dc.content_sha256,
+            dc.page_start, dc.ordinal
+     FROM document_chunks dc
+     JOIN document_versions dv
+       ON dv.workspace_id = dc.workspace_id AND dv.id = dc.document_version_id
+     JOIN documents d
+       ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
+     WHERE dv.workspace_id = $1 AND dv.id = $2
+     ORDER BY dc.ordinal ASC`,
+    [workspaceId, versionId]
+  );
+
+  return result.rows.map((row) => ({
+    id: row.id,
+    text: row.content,
+    metadata: {
+      title: row.title,
+      source_key: row.storage_key.slice(row.storage_key.lastIndexOf("/") + 1).replace(/\\.pdf$/i, ""),
+      source_sha256: row.source_sha256.trim(),
+      version_id: row.version_id,
+      content_sha256: row.content_sha256.trim(),
+      original_file_name: row.file_name,
+      page: row.page_start === null ? "" : String(row.page_start),
+      chunk_index: String(row.ordinal),
+      source_type: "uploaded_pdf"
+    }
+  }));
+}
+
+export async function recordMossSyncResult(input: {
+  versionId: string;
+  workspaceId: string;
+  status: "pending" | "synced" | "failed";
+  errorCode?: string;
+  actorUserId?: string;
+}): Promise<void> {
+  await withTransaction(async (client) => {
+    const updated = await client.query(
+      `UPDATE document_versions
+       SET moss_sync_status = $3,
+           moss_sync_attempts = moss_sync_attempts + CASE WHEN $3 = 'pending' THEN 0 ELSE 1 END,
+           moss_synced_at = CASE WHEN $3 = 'synced' THEN now() ELSE NULL END,
+           moss_sync_last_error = CASE WHEN $3 = 'failed' THEN $4 ELSE NULL END
+       WHERE id = $1 AND workspace_id = $2
+       RETURNING id`,
+      [input.versionId, input.workspaceId, input.status, input.errorCode ?? null]
+    );
+    if (!updated.rowCount) throw new Error("Source version was not found in the active workspace.");
+
+    await client.query(
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'document.moss_sync_updated', 'document_version', $3, $4::jsonb)`,
+      [input.workspaceId, input.actorUserId ?? null, input.versionId, JSON.stringify({
+        status: input.status,
+        errorCode: input.errorCode ?? null
       })]
     );
   });
@@ -162,9 +300,13 @@ export async function getPdfVersionBySourceKey(sourceKey: string): Promise<boole
      JOIN documents d
        ON d.workspace_id = dv.workspace_id AND d.id = dv.document_id
      JOIN workspaces w ON w.id = d.workspace_id
-     WHERE w.is_default = TRUE AND dv.storage_key = $1
+     WHERE w.is_default = TRUE
+       AND dv.storage_key IN (
+         $1,
+         'workspaces/' || w.id::text || '/sources/' || $2 || '.pdf'
+       )
      LIMIT 1`,
-    [`${sourceKey}.pdf`]
+    [`${sourceKey}.pdf`, sourceKey]
   );
   return Boolean(result.rows[0]);
 }
@@ -182,19 +324,26 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     byte_size: string;
     version_number: number;
     chunk_count: string;
+    moss_sync_status: "pending" | "synced" | "failed";
+    moss_sync_attempts: number;
+    moss_sync_last_error: string | null;
     ingested_at: Date;
   }>(
-    `SELECT d.id, left(dv.storage_key, length(dv.storage_key) - 4) AS source_key,
+    `SELECT d.id,
+            left(regexp_replace(dv.storage_key, '^.*/', ''), length(regexp_replace(dv.storage_key, '^.*/', '')) - 4) AS source_key,
             dv.id AS version_id, d.title, d.document_type,
             dv.source_file_name AS file_name, dv.sha256, dv.byte_size,
-            dv.version_number, COUNT(dc.id)::text AS chunk_count, dv.ingested_at
+            dv.version_number, COUNT(dc.id)::text AS chunk_count,
+            dv.moss_sync_status, dv.moss_sync_attempts, dv.moss_sync_last_error,
+            dv.ingested_at
      FROM documents d
      JOIN document_versions dv ON dv.workspace_id = d.workspace_id AND dv.document_id = d.id
      LEFT JOIN document_chunks dc ON dc.workspace_id = dv.workspace_id AND dc.document_version_id = dv.id
      JOIN workspaces w ON w.id = d.workspace_id
      WHERE w.is_default = TRUE
      GROUP BY d.id, dv.id, d.title, d.document_type, dv.storage_key,
-              dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number, dv.ingested_at
+              dv.source_file_name, dv.sha256, dv.byte_size, dv.version_number,
+              dv.moss_sync_status, dv.moss_sync_attempts, dv.moss_sync_last_error, dv.ingested_at
      ORDER BY dv.ingested_at DESC
      LIMIT 200`
   );
@@ -210,6 +359,9 @@ export async function listPdfSources(): Promise<SourceSummary[]> {
     byteSize: Number(row.byte_size),
     version: row.version_number,
     chunkCount: Number(row.chunk_count),
+    mossSyncStatus: row.moss_sync_status,
+    mossSyncAttempts: row.moss_sync_attempts,
+    mossSyncLastError: row.moss_sync_last_error,
     ingestedAt: row.ingested_at.toISOString()
   }));
 }
@@ -222,7 +374,7 @@ export async function createExperiment(input: {
   metrics?: Record<string, unknown>;
   environment?: Record<string, unknown>;
   isSynthetic?: boolean;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const db = await requireDatabase();
   const workspaceResult = await db.query<{ id: string }>(
     "SELECT id FROM workspaces WHERE is_default = TRUE LIMIT 1"
@@ -234,18 +386,18 @@ export async function createExperiment(input: {
   await withTransaction(async (client) => {
     await client.query(
       `INSERT INTO experiments
-       (id, workspace_id, title, hypothesis, method_summary, outcome_status, metrics, environment, is_synthetic)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)`,
+       (id, workspace_id, title, hypothesis, method_summary, outcome_status, metrics, environment, is_synthetic, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)`,
       [
         id, workspaceId, input.title, input.hypothesis ?? null, input.methodSummary ?? null,
         input.outcomeStatus, JSON.stringify(input.metrics ?? {}),
-        JSON.stringify(input.environment ?? {}), input.isSynthetic ?? false
+        JSON.stringify(input.environment ?? {}), input.isSynthetic ?? false, actorUserId ?? null
       ]
     );
     await client.query(
-      `INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, 'experiment.created', 'experiment', $2, $3::jsonb)`,
-      [workspaceId, id, JSON.stringify({ outcomeStatus: input.outcomeStatus, isSynthetic: input.isSynthetic ?? false })]
+      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'experiment.created', 'experiment', $3, $4::jsonb)`,
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ outcomeStatus: input.outcomeStatus, isSynthetic: input.isSynthetic ?? false })]
     );
   });
   return { id };
@@ -271,7 +423,7 @@ export async function createResearchEntity(input: {
   entityType: "question" | "hypothesis" | "method" | "dataset" | "model" | "metric" | "researcher" | "code_version";
   name: string;
   attributes?: Record<string, unknown>;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -280,8 +432,8 @@ export async function createResearchEntity(input: {
       [id, workspaceId, input.entityType, input.name, JSON.stringify(input.attributes ?? {})]
     );
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'entity.created','research_entity',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ entityType: input.entityType })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'entity.created','research_entity',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ entityType: input.entityType })]
     );
   });
   return { id };
@@ -293,7 +445,7 @@ export async function createResearchRelation(input: {
   relationType: string;
   evidenceChunkId?: string;
   confidence?: number;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
@@ -305,8 +457,8 @@ export async function createResearchRelation(input: {
        input.relationType, input.evidenceChunkId ?? null, input.confidence ?? null]
     );
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'relation.created','research_relation',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ relationType: input.relationType })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'relation.created','research_relation',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ relationType: input.relationType })]
     );
   });
   return { id };
@@ -347,13 +499,13 @@ export async function createFinding(input: {
     evidenceRole: "supports" | "contradicts" | "context";
     note?: string;
   }>;
-}): Promise<{ id: string }> {
+}, actorUserId?: string): Promise<{ id: string }> {
   const id = randomUUID();
   await withTransaction(async (client) => {
     const workspaceId = await getDefaultWorkspaceId(client);
     await client.query(
-      "INSERT INTO findings (id, workspace_id, statement, status, source_kind) VALUES ($1,$2,$3,$4,$5)",
-      [id, workspaceId, input.statement, input.status, input.sourceKind]
+      "INSERT INTO findings (id, workspace_id, statement, status, source_kind, created_by) VALUES ($1,$2,$3,$4,$5,$6)",
+      [id, workspaceId, input.statement, input.status, input.sourceKind, actorUserId ?? null]
     );
 
     for (const item of input.evidence) {
@@ -365,8 +517,8 @@ export async function createFinding(input: {
     }
 
     await client.query(
-      "INSERT INTO audit_events (workspace_id, action, resource_type, resource_id, metadata) VALUES ($1,'finding.created','finding',$2,$3::jsonb)",
-      [workspaceId, id, JSON.stringify({ status: input.status, sourceKind: input.sourceKind, evidenceCount: input.evidence.length })]
+      "INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'finding.created','finding',$3,$4::jsonb)",
+      [workspaceId, actorUserId ?? null, id, JSON.stringify({ status: input.status, sourceKind: input.sourceKind, evidenceCount: input.evidence.length })]
     );
   });
   return { id };

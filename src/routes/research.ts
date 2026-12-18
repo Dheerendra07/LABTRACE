@@ -1,11 +1,11 @@
+import { createHash } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
 import { checkDatabase, databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
-import { requireResearcherRole, requireSession } from "../middleware/auth";
+import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfChunksForMossSync, getPdfSourceStorageInfo, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, recordMossSyncResult, verifyRetrievedEvidence } from "../db/research-repository";
+import { requireResearcherRole, requireSession, type LabtracePrincipal } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import {
   addResearchDocuments,
@@ -16,12 +16,18 @@ import {
   type ResearchDocumentInput
 } from "../services/moss";
 import {
-  getOriginalPdfPath,
   persistOriginalPdf,
   preparePdf,
+  readOriginalPdf,
   removeOriginalPdf
 } from "../services/pdf-ingestion";
+import { getPrivateStorageMode } from "../services/private-object-storage";
 import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
+
+function getAuditActorId(principal: LabtracePrincipal): string | undefined {
+  // The non-production legacy bearer principal is synthetic, not a persisted user.
+  return principal.bootstrap ? undefined : principal.userId;
+}
 
 export const researchRouter = Router();
 
@@ -95,6 +101,7 @@ researchRouter.get("/status", async (_req, res) => {
     indexName: env.MOSS_INDEX_NAME,
     model: env.MOSS_MODEL,
     bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32),
+    originalFileStorage: getPrivateStorageMode(),
     databaseConfigured,
     databaseConnected
   });
@@ -214,6 +221,8 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
     res.status(400).json({ error: { code: "PDF_REQUIRED", message: "Attach one PDF using the file field." } });
     return;
   }
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+  const actorUserId = getAuditActorId(principal);
 
   const requestedDocumentId = typeof req.body?.documentId === "string" && req.body.documentId.trim()
     ? req.body.documentId.trim()
@@ -245,26 +254,64 @@ async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): P
   }
 
   let persisted: Awaited<ReturnType<typeof persistPdfSource>> | undefined;
+  let storageKey: string | undefined;
   try {
-    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
+    storageKey = await persistOriginalPdf(principal.workspaceId, prepared.sourceKey, req.file.buffer);
     try {
       persisted = await persistPdfSource(
         prepared,
         req.file.originalname,
         req.file.buffer.length,
-        requestedDocumentId
+        requestedDocumentId,
+        actorUserId,
+        principal.workspaceId,
+        storageKey
       );
-      if (mode === "create") await createResearchIndex(prepared.documents);
-      else await addResearchDocuments(prepared.documents);
     } catch (error) {
-      await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
-      if (persisted) await deletePdfSource(persisted).catch(() => undefined);
+      if (storageKey) await removeOriginalPdf(storageKey).catch(() => undefined);
       throw error;
     }
 
+    let mossSync: "synced" | "not_configured" | "failed" = "not_configured";
+    if (hasMossCredentials()) {
+      try {
+        if (mode === "create") await createResearchIndex(prepared.documents);
+        else await addResearchDocuments(prepared.documents);
+        mossSync = "synced";
+      } catch (error) {
+        mossSync = "failed";
+        console.error(JSON.stringify({
+          level: "error",
+          event: "research.moss_index_sync_failed",
+          requestId: String(res.locals.requestId ?? "unknown"),
+          sourceKey: prepared.sourceKey,
+          errorName: error instanceof Error ? error.name : "UnknownError"
+        }));
+      }
+      try {
+        await recordMossSyncResult({
+          versionId: persisted.versionId,
+          workspaceId: principal.workspaceId,
+          status: mossSync === "synced" ? "synced" : "failed",
+          ...(mossSync === "failed" ? { errorCode: "MOSS_INDEX_SYNC_FAILED" } : {}),
+          actorUserId
+        });
+      } catch (error) {
+        console.error(JSON.stringify({
+          level: "error",
+          event: "research.moss_sync_state_write_failed",
+          requestId: String(res.locals.requestId ?? "unknown"),
+          versionId: persisted.versionId,
+          errorName: error instanceof Error ? error.name : "UnknownError"
+        }));
+      }
+    }
+
     res.status(mode === "create" ? 201 : 202).json({
-      status: mode === "create" ? "indexed" : "accepted",
-      index: env.MOSS_INDEX_NAME,
+      status: mossSync === "synced" ? (mode === "create" ? "indexed" : "accepted") : "stored",
+      mossSync,
+      canonicalStore: "postgresql_and_private_object_storage",
+      index: mossSync === "synced" ? env.MOSS_INDEX_NAME : null,
       source: {
         id: persisted.documentId,
         sourceKey: persisted.sourceKey,
@@ -298,18 +345,34 @@ researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
     res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
     return;
   }
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
   try {
-    const registered = await getPdfVersionBySourceKey(sourceKey);
-    if (!registered) {
+    const source = await getPdfSourceStorageInfo(sourceKey, principal.workspaceId);
+    if (!source) {
       res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
       return;
     }
-    const filePath = getOriginalPdfPath(sourceKey);
-    await access(filePath);
+    const buffer = await readOriginalPdf(source.storageKey);
+    const digest = createHash("sha256").update(buffer).digest("hex");
+    if (buffer.byteLength !== source.byteSize || digest !== source.sha256) {
+      res.status(500).json({ error: { code: "SOURCE_INTEGRITY_CHECK_FAILED", message: "The stored original failed its integrity check." } });
+      return;
+    }
     res.type("application/pdf");
-    res.sendFile(filePath);
-  } catch {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(buffer);
+  } catch (error) {
+    const missing = error instanceof Error && error.message === "Original PDF object was not found.";
+    res.status(missing ? 404 : 502).json({
+      error: {
+        code: missing ? "SOURCE_NOT_FOUND" : "ORIGINAL_STORAGE_UNAVAILABLE",
+        message: missing
+          ? "Original PDF was not found in private storage."
+          : "Private original-file storage is temporarily unavailable."
+      }
+    });
   }
 });
 
@@ -345,6 +408,45 @@ researchRouter.get("/documents", requireSession, async (_req, res) => {
   }
 });
 
+researchRouter.post("/documents/:versionId/moss-sync", requireSession, requireResearcherRole, async (req, res) => {
+  const versionId = req.params.versionId;
+  if (typeof versionId !== "string" || !z.string().uuid().safeParse(versionId).success) {
+    res.status(400).json({ error: { code: "INVALID_VERSION_ID", message: "versionId must be a valid UUID." } });
+    return;
+  }
+  if (!hasMossCredentials()) {
+    res.status(503).json({ error: { code: "MOSS_NOT_CONFIGURED", message: "Configure Moss server credentials before requesting index synchronization." } });
+    return;
+  }
+
+  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+  const actorUserId = getAuditActorId(principal);
+  try {
+    const documents = await getPdfChunksForMossSync(versionId, principal.workspaceId);
+    if (!documents.length) {
+      res.status(404).json({ error: { code: "SOURCE_VERSION_NOT_FOUND", message: "Source version was not found in the active workspace." } });
+      return;
+    }
+    await createResearchIndex(documents);
+    await recordMossSyncResult({
+      versionId,
+      workspaceId: principal.workspaceId,
+      status: "synced",
+      actorUserId
+    });
+    res.json({ status: "synced", versionId, chunksIndexed: documents.length, index: env.MOSS_INDEX_NAME });
+  } catch (error) {
+    await recordMossSyncResult({
+      versionId,
+      workspaceId: principal.workspaceId,
+      status: "failed",
+      errorCode: "MOSS_INDEX_SYNC_FAILED",
+      actorUserId
+    }).catch(() => undefined);
+    handleError(res, error);
+  }
+});
+
 researchRouter.get("/experiments", requireSession, async (_req, res) => {
   try {
     res.json({ experiments: await listExperiments() });
@@ -357,7 +459,8 @@ researchRouter.post("/experiments", requireSession, requireResearcherRole, async
   const parsed = experimentSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
   try {
-    const result = await createExperiment(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createExperiment(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", experiment: result });
   } catch (error) {
     handleError(res, error);
@@ -368,7 +471,8 @@ researchRouter.post("/entities", requireSession, requireResearcherRole, async (r
   const parsed = entitySchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
   try {
-    const result = await createResearchEntity(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createResearchEntity(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", entity: result });
   } catch (error) {
     handleError(res, error);
@@ -382,7 +486,8 @@ researchRouter.post("/relationships", requireSession, requireResearcherRole, asy
     return validationError(res, "A research relationship must connect two different entities.");
   }
   try {
-    const result = await createResearchRelation(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createResearchRelation(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", relationship: result });
   } catch (error) {
     handleError(res, error);
@@ -420,7 +525,8 @@ researchRouter.post("/findings", requireSession, requireResearcherRole, async (r
   const parsed = findingSchema.safeParse(req.body);
   if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
   try {
-    const result = await createFinding(parsed.data);
+    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
+    const result = await createFinding(parsed.data, getAuditActorId(principal));
     res.status(201).json({ status: "created", finding: result });
   } catch (error) {
     handleError(res, error);

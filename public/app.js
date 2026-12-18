@@ -74,6 +74,17 @@
       $("indexValue").textContent = state.indexName;
       $("databaseValue").textContent = state.databaseConnected ? "Connected" : "Unavailable";
       $("databaseDetail").textContent = state.databaseConnected ? "PostgreSQL is reachable" : state.databaseConfigured ? "Configured but not reachable" : "DATABASE_URL is missing";
+      const storageMode = state.originalFileStorage;
+      $("storageValue").textContent = storageMode === "s3_compatible"
+        ? "Configured"
+        : storageMode === "local_development_only"
+          ? "Local development"
+          : "Not configured";
+      $("storageDetail").textContent = storageMode === "s3_compatible"
+        ? "S3 credentials present · access not yet verified"
+        : storageMode === "local_development_only"
+          ? "Local-only · not durable"
+          : "Production uploads disabled until configured";
     } catch (error) {
       $("apiStatus").classList.add("offline");
       $("apiStatus").textContent = "API UNAVAILABLE";
@@ -439,9 +450,14 @@
       const result = await api(mode === "create" ? "/api/v1/research/index/pdf" : "/api/v1/research/documents/pdf", {
         method: "POST", body
       });
+      const mossMessage = result.mossSync === "synced"
+        ? "Moss index synced."
+        : result.mossSync === "failed"
+          ? "Canonical PDF is stored; Moss indexing failed and needs a retry."
+          : "Canonical PDF is stored; database retrieval is available, but Moss is not configured.";
       $("uploadResult").textContent =
-        `Indexed ${result.source.chunksIndexed} chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. Document ID: ${result.source.id} · Version: v${result.source.version}. Source key: ${result.source.sourceKey}. SHA-256: ${result.source.sha256}.`;
-      toast("Research PDF indexed successfully.");
+        `Stored ${result.source.chunksIndexed} chunks from ${result.source.indexedPageCount}/${result.source.pageCount} pages. ${mossMessage} Document ID: ${result.source.id} · Version: v${result.source.version}. Source key: ${result.source.sourceKey}. SHA-256: ${result.source.sha256}.`;
+      toast(result.mossSync === "synced" ? "Research PDF indexed successfully." : "Research PDF stored; Moss sync is not complete.");
     } catch (error) {
       $("uploadResult").textContent = `Processing failed: ${error.message}`;
       toast(error.message);
@@ -583,6 +599,8 @@
         title.textContent = source.title;
         const meta = document.createElement("small");
         meta.textContent = `${source.fileName} · v${source.version} · ${source.chunkCount} chunks · ${(source.byteSize / 1024 / 1024).toFixed(2)} MB`;
+        const syncState = document.createElement("small");
+        syncState.textContent = `MOSS SYNC ${String(source.mossSyncStatus || "pending").toUpperCase()} · ATTEMPTS ${Number(source.mossSyncAttempts || 0)}`;
         const checksum = document.createElement("code");
         checksum.textContent = `SHA-256 ${source.sha256}`;
         const open = document.createElement("button");
@@ -612,7 +630,27 @@
           $("existingDocumentId").focus();
           toast(`Next upload will be saved as a new version of ${source.title}.`);
         });
-        card.append(title, meta, documentId, checksum, open, nextVersion);
+        card.append(title, meta, syncState);
+        if (source.mossSyncStatus !== "synced") {
+          const syncButton = document.createElement("button");
+          syncButton.className = "text-button";
+          syncButton.textContent = source.mossSyncStatus === "failed" ? "Retry Moss sync" : "Sync to Moss";
+          syncButton.addEventListener("click", async () => {
+            syncButton.disabled = true;
+            syncButton.textContent = "Syncing…";
+            try {
+              await api(`/api/v1/research/documents/${source.versionId}/moss-sync`, { method: "POST" });
+              toast("Source version synchronized to Moss.");
+              await loadSources();
+            } catch (error) {
+              toast(error.message);
+              syncButton.disabled = false;
+              syncButton.textContent = "Retry Moss sync";
+            }
+          });
+          card.append(syncButton);
+        }
+        card.append(documentId, checksum, open, nextVersion);
         host.append(card);
       }
     } catch (error) {

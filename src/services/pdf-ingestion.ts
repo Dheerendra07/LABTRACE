@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import {
+  buildOriginalPdfStorageKey,
+  deleteOriginalPdf,
+  getOriginalPdf,
+  putOriginalPdf
+} from "./private-object-storage";
 import { PDFParse } from "pdf-parse";
-import { env } from "../config/env";
 import type { ResearchDocumentInput } from "./moss";
 
 const MAX_PDF_PAGES = 200;
@@ -117,20 +120,20 @@ export async function preparePdf(
   }
 }
 
-function sourcePath(sourceKey: string): string {
-  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sourceKey)) throw new Error("Invalid source identifier.");
-  return resolve(env.UPLOAD_DIR, `${sourceKey}.pdf`);
+export async function persistOriginalPdf(
+  workspaceId: string,
+  sourceKey: string,
+  buffer: Buffer
+): Promise<string> {
+  const storageKey = buildOriginalPdfStorageKey(workspaceId, sourceKey);
+  await putOriginalPdf(storageKey, buffer);
+  return storageKey;
 }
 
-export async function persistOriginalPdf(sourceKey: string, buffer: Buffer): Promise<void> {
-  await mkdir(resolve(env.UPLOAD_DIR), { recursive: true });
-  await writeFile(sourcePath(sourceKey), buffer, { flag: "wx", mode: 0o600 });
+export async function removeOriginalPdf(storageKey: string): Promise<void> {
+  await deleteOriginalPdf(storageKey);
 }
 
-export async function removeOriginalPdf(sourceKey: string): Promise<void> {
-  await rm(sourcePath(sourceKey), { force: true });
-}
-
-export function getOriginalPdfPath(sourceKey: string): string {
-  return sourcePath(sourceKey);
+export async function readOriginalPdf(storageKey: string): Promise<Buffer> {
+  return getOriginalPdf(storageKey);
 }

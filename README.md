@@ -20,7 +20,7 @@ LABTRACE turns research papers, experiment records, datasets and lab notes into 
 - PostgreSQL + pgvector (canonical source versions, page chunks, experiments, findings, graph and audit records; PostgreSQL full-text retrieval)
 - Reciprocal Rank Fusion (RRF) combines PostgreSQL results with Moss hybrid search
 - Redis + BullMQ (asynchronous ingestion planned)
-- Object storage for original research sources (planned)
+- Private S3-compatible object storage for original PDFs (AWS Signature V4; bucket credentials remain server-side)
 
 ## Quick start
 1. Install Node.js 20.9+.
@@ -42,7 +42,7 @@ On first run, open `/console/` and choose the first-owner setup. The one-time `L
 Open `/console/` for the researcher desk. It checks API/Moss status, uploads page-aware PDFs, lets researchers query evidence and manage experiments, findings and graph relationships. Retrieval combines Moss hybrid search with PostgreSQL full-text search across source chunks, experiments, saved findings and graph entities/relationships using Reciprocal Rank Fusion.
 
 ## Research API
-Research-data routes require an authenticated session cookie. The first-owner bootstrap endpoint alone uses `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`; after owner creation, that token is no longer used for normal research access.
+Research-data routes require an authenticated session cookie. The first-owner bootstrap endpoint alone uses `Authorization: Bearer <LABTRACE_ADMIN_TOKEN>`; after owner creation, that token is no longer used for normal research access. Original PDF object keys are namespaced by workspace UUID and source UUID.
 
 ### Create an index with initial documents
 `POST /api/v1/research/index`
@@ -64,12 +64,12 @@ Research-data routes require an authenticated session cookie. The first-owner bo
 ```
 
 ### Create the first index from a PDF
-`POST /api/v1/research/index/pdf` as `multipart/form-data` with a `file` field. The parser accepts one PDF up to 15 MB and 200 pages, stores the original in the configured local upload directory, extracts page-aware text, chunks it, and creates the Moss index. Scanned/image-only PDFs are rejected because OCR is not enabled.
+`POST /api/v1/research/index/pdf` as `multipart/form-data` with a `file` field. The parser accepts one PDF up to 15 MB and 200 pages, stores the original in a private S3-compatible bucket in production (workspace-scoped object key), extracts page-aware text, chunks it, and creates the Moss index. In development/test it can use local storage. Production PDF uploads are disabled until private object storage is fully configured. Scanned/image-only PDFs are rejected because OCR is not enabled.
 
 ### Add another PDF to the existing index
 `POST /api/v1/research/documents/pdf` using the same `file` field. This parses and upserts page chunks into the existing index.
 
-Original PDF retrieval: `GET /api/v1/research/source/:sourceKey` (same bearer-token protection).
+Original PDF retrieval: `GET /api/v1/research/source/:sourceKey` (authenticated session; the server resolves the private object key within the active workspace and streams the file without exposing bucket URLs).
 
 ### Add or update documents
 `POST /api/v1/research/documents`
@@ -93,13 +93,16 @@ Both routes use the same source-provenance and checksum verification. The resear
 The response includes the generated answer, recognized citation labels, retrieved evidence references, retrieval latency, model ID and a warning when the model does not cite a known label.
 
 ### Research memory APIs
-- `GET /api/v1/research/documents` — list persisted PDF sources and indexed chunks.
+- `GET /api/v1/research/documents` — list persisted PDF sources, indexed chunks and per-version Moss sync state.
+- `POST /api/v1/research/documents/:versionId/moss-sync` — retry Moss index synchronization for one source version after configuring provider credentials.
 - `GET /api/v1/research/experiments`, `POST /api/v1/research/experiments` — record and list outcomes.
 - `POST /api/v1/research/entities`, `POST /api/v1/research/relationships`, `GET /api/v1/research/graph` — build and inspect the research graph.
 - `GET /api/v1/research/findings`, `POST /api/v1/research/findings` — store claims linked to exact evidence chunk UUIDs.
 
 ### Status
-`GET /api/v1/research/status` reports whether server credentials and bootstrap protection are configured. It does not expose credential values.
+`GET /api/v1/research/status` reports whether server credentials, bootstrap protection, database connectivity and original-file storage mode are configured. It does not expose credential values.
+
+See [Private Object Storage setup](docs/PRIVATE-OBJECT-STORAGE.md) for AWS S3, Cloudflare R2 and MinIO-compatible deployment configuration.
 
 ## Important limitations
 - The account/session layer now supports first-owner bootstrap, scrypt password hashes, HttpOnly sessions, CSRF checks and owner/admin/researcher/viewer roles. It is still a single-default-workspace prototype: invitations, MFA, user administration screens and multiple workspaces are not yet implemented. Do not treat it as production-ready without a security review.

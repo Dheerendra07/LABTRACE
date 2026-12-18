@@ -6,7 +6,11 @@ import {
   createResearchEntity,
   createResearchRelation,
   deletePdfSource,
+  getPdfSourceStorageInfo,
+  getPdfStorageKeyBySourceKey,
   getPdfVersionBySourceKey,
+  getPdfChunksForMossSync,
+  recordMossSyncResult,
   getResearchGraph,
   listExperiments,
   listFindings,
@@ -69,9 +73,48 @@ dbDescribe("PostgreSQL research repository", () => {
 
     const persisted = await persistPdfSource(prepared, "labtrace-db-test.pdf", 2048);
     createdSources.push(persisted);
+    expect(persisted.storageKey).toBe(`workspaces/${persisted.workspaceId}/sources/${sourceKey}.pdf`);
+    expect(await getPdfStorageKeyBySourceKey(sourceKey, persisted.workspaceId)).toBe(persisted.storageKey);
+    expect(await getPdfSourceStorageInfo(sourceKey, persisted.workspaceId)).toMatchObject({
+      storageKey: persisted.storageKey,
+      sha256: hash,
+      byteSize: 2048
+    });
+    const syncChunks = await getPdfChunksForMossSync(persisted.versionId, persisted.workspaceId);
+    expect(syncChunks).toHaveLength(1);
+    expect(syncChunks[0]).toMatchObject({
+      id: chunkId,
+      text: chunkText,
+      metadata: { source_key: sourceKey, page: "1", source_type: "uploaded_pdf" }
+    });
+    await recordMossSyncResult({
+      versionId: persisted.versionId,
+      workspaceId: persisted.workspaceId,
+      status: "synced"
+    });
 
     const sources = await listPdfSources();
-    expect(sources.some((source) => source.id === sourceKey && source.version === 1 && source.sourceKey === sourceKey && source.chunkCount === 1)).toBe(true);
+    expect(sources.some((source) =>
+      source.id === sourceKey &&
+      source.version === 1 &&
+      source.sourceKey === sourceKey &&
+      source.chunkCount === 1 &&
+      source.mossSyncStatus === "synced" &&
+      source.mossSyncAttempts === 1
+    )).toBe(true);
+
+    await recordMossSyncResult({
+      versionId: persisted.versionId,
+      workspaceId: persisted.workspaceId,
+      status: "failed",
+      errorCode: "MOSS_INDEX_SYNC_FAILED"
+    });
+    const failedSyncSources = await listPdfSources();
+    expect(failedSyncSources.find((source) => source.versionId === persisted.versionId)).toMatchObject({
+      mossSyncStatus: "failed",
+      mossSyncAttempts: 2,
+      mossSyncLastError: "MOSS_INDEX_SYNC_FAILED"
+    });
 
     const documentSearch = await retrieveDatabaseEvidence("retrieval experiment outcome", 5);
     const documentHit = documentSearch.find((item) => item.id === chunkId);
@@ -219,6 +262,32 @@ dbDescribe("PostgreSQL research repository", () => {
       is_synthetic: "true",
       provenance_status: "database_verified"
     });
+  });
+
+  it("records the authenticated actor on research write audit events", async () => {
+    const actorId = randomUUID();
+    const experiment = await createExperiment({
+      title: `Audit attribution fixture ${randomUUID()}`,
+      outcomeStatus: "inconclusive",
+      isSynthetic: true
+    }, actorId);
+    createdExperiments.push(experiment.id);
+
+    const audit = await pool!.query<{
+      actor_user_id: string | null;
+      created_by: string | null;
+    }>(
+      `SELECT ae.actor_user_id, e.created_by
+       FROM audit_events ae
+       JOIN experiments e ON e.id = ae.resource_id
+       WHERE ae.action = 'experiment.created' AND ae.resource_id = $1
+       ORDER BY ae.id DESC
+       LIMIT 1`,
+      [experiment.id]
+    );
+
+    expect(audit.rows[0]?.actor_user_id).toBe(actorId);
+    expect(audit.rows[0]?.created_by).toBe(actorId);
   });
 
   it("connects graph entities within the default workspace", async () => {
