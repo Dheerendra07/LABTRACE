@@ -8,7 +8,8 @@ import {
   addFindingEvidence, createFinding, deleteFinding, dismissConflict, findConflicts, getFinding, listFindings, removeFindingEvidence, reviewFinding
 } from "../db/finding-repository";
 import { deleteDocument, getDocument, getOriginal, listDocuments, renameDocument, saveSource, type DocumentType } from "../db/library-repository";
-import { checkDatabase, databaseConfigured } from "../db/pool";
+import { acknowledgeFlag, addReference, applyRegistry, identifySource, importReferences, listReferences } from "../db/paper-repository";
+import { checkDatabase, databaseConfigured, withTransaction } from "../db/pool";
 import {
   createEntity, createRelation, deleteAnswer, deleteEntity, exportWorkspace, getAnswer, getMap, getOverview, listActivity, listAnswers, saveAnswer, verifyActivity
 } from "../db/workspace-repository";
@@ -16,9 +17,13 @@ import { AppError, parse, route, uuidParam } from "../lib/http";
 import { principalOf, requireResearcherRole, requireSession, scopeOf } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import { buildCitationReferences, checkGrounding, extractKnownCitations, extractPoints, snippetOf, unknownCitationLabels } from "../research/evidence";
+import { parseReferences, toBibtex, toRis, type Reference } from "../research/references";
+import { findingReport } from "../research/report";
 import { retrieve } from "../services/ask";
 import { streamAnswer, syncSemanticIndex } from "../services/moss";
 import { preparePdf, prepareText, type PreparedSource } from "../services/pdf-ingestion";
+import { checkSoon, identifyPdf } from "../services/paper-watch";
+import { findWork, type RegistryWork } from "../services/registry";
 
 export const researchRouter = Router();
 
@@ -40,7 +45,7 @@ researchRouter.get("/overview", route(async (_req, res) => { res.json(await getO
 researchRouter.get("/search", route(async (req, res) => {
   const { q } = parse(z.object({ q: z.string().trim().min(1).max(200) }), req.query);
   const results = await searchEvidence(scopeOf(res).workspaceId, q, 20, { prefix: true });
-  res.json({ results: results.map(({ id, sourceType, title, ...item }) => ({
+  res.json({ results: results.map(({ id, sourceType, title, ...item }) => ({ flag: item.flag,
     id, sourceType, title, snippet: snippetOf({ id, sourceType, title, ...item }, 180),
     documentId: item.documentId, version: item.version, page: item.page, outcome: item.outcome, status: item.status
   })) });
@@ -58,11 +63,12 @@ function receivePdf(req: Request, res: Response, next: NextFunction): void {
   });
 }
 
-async function storeSource(res: Response, source: PreparedSource, input: { fileName: string; documentType: DocumentType; documentId?: string }): Promise<void> {
+async function storeSource(res: Response, source: PreparedSource, input: { fileName: string; documentType: DocumentType; documentId?: string }, work: RegistryWork | null = null): Promise<void> {
   const scope = scopeOf(res);
-  const saved = await saveSource(scope, source, input);
+  const saved = await saveSource(scope, source, { ...input, ...(work ? { paper: work } : {}) });
+  const flag = work ? await withTransaction((client) => applyRegistry(client, scope.workspaceId, saved.documentId, work)) : null;
   void syncSemanticIndex(scope.workspaceId);
-  res.status(201).json({ source: { ...saved, pageCount: source.pageCount, readablePages: source.readablePages, sha256: source.sha256 } });
+  res.status(201).json({ source: { ...saved, flag, doi: work?.doi ?? null, pageCount: source.pageCount, readablePages: source.readablePages, sha256: source.sha256 } });
 }
 
 researchRouter.post("/documents/pdf", canWrite, uploadRateLimiter, receivePdf, route(async (req, res) => {
@@ -70,7 +76,53 @@ researchRouter.post("/documents/pdf", canWrite, uploadRateLimiter, receivePdf, r
   const input = parse(z.object({ documentId: uuid.optional(), documentType: documentType.default("paper") }), req.body);
   // Browsers send UTF-8 file names that multer reads as Latin-1.
   const fileName = Buffer.from(req.file.originalname, "latin1").toString("utf8").replace(/[/\\]/g, "_").slice(0, 240) || "paper.pdf";
-  await storeSource(res, await preparePdf(req.file.buffer, fileName), { ...input, fileName });
+  const source = await preparePdf(req.file.buffer, fileName);
+  await storeSource(res, source, { ...input, fileName }, input.documentId ? null : await identifyPdf(source));
+}));
+
+/** Adds a paper from its DOI or arXiv link: citation, abstract, and any retraction. */
+researchRouter.post("/documents/doi", canWrite, uploadRateLimiter, route(async (req, res) => {
+  const { doi } = parse(z.object({ doi: text(300).min(5, "Paste a DOI or arXiv link.") }).strict(), req.body);
+  const work = await findWork(doi);
+  if (!work?.title) throw new AppError(404, "DOI_NOT_FOUND", "No paper is registered under that DOI. Check it, or add the PDF instead.");
+  const scope = scopeOf(res);
+  const saved = await addReference(scope, work);
+  const flag = await withTransaction((client) => applyRegistry(client, scope.workspaceId, saved.documentId, work));
+  void syncSemanticIndex(scope.workspaceId);
+  res.status(201).json({ source: { ...saved, flag, doi: work.doi, hasAbstract: Boolean(work.abstract) } });
+}));
+
+const MAX_IMPORT = 500;
+const MAX_LOOKUPS = 25;
+
+/** A reference manager's export (BibTeX or RIS), or a list of DOIs. */
+researchRouter.post("/documents/import", canWrite, uploadRateLimiter, route(async (req, res) => {
+  const { references: content } = parse(z.object({ references: z.string().min(5, "Choose a file or paste references.") }).strict(), req.body);
+  const found = parseReferences(content);
+  if (!found.length) throw new AppError(422, "NO_REFERENCES", "No references were found. Export as BibTeX (.bib) or RIS (.ris), or paste DOIs.");
+  if (found.length > MAX_IMPORT) throw new AppError(413, "TOO_MANY_REFERENCES", `That’s ${found.length} references. Import up to ${MAX_IMPORT} at a time.`);
+  // Bare DOIs need looking up before they mean anything; full entries are checked afterwards.
+  const bare = found.filter((item) => !item.title && item.doi);
+  if (bare.length > MAX_LOOKUPS) throw new AppError(413, "TOO_MANY_LOOKUPS", `Paste up to ${MAX_LOOKUPS} DOIs at a time, or export them as BibTeX for more.`);
+  const looked = new Map<string, Reference>(); const queue = bare.map((item) => item.doi!); let unavailable = false;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let doi = queue.shift(); doi; doi = queue.shift()) { try { const work = await findWork(doi); if (work?.title) looked.set(doi, work); } catch { unavailable = true; } }
+  }));
+  const ready = found.flatMap((item) => item.title ? [item] : looked.get(item.doi ?? "") ?? []);
+  if (!ready.length && unavailable) throw new AppError(503, "REGISTRY_UNAVAILABLE", "The paper registry isn’t answering right now. Try again in a minute.");
+  const scope = scopeOf(res);
+  const result = await importReferences(scope, ready);
+  void syncSemanticIndex(scope.workspaceId);
+  checkSoon(scope.workspaceId);
+  res.status(201).json({ ...result, unreadable: found.length - ready.length });
+}));
+
+researchRouter.get("/bibliography", route(async (req, res) => {
+  const { format, finding } = parse(z.object({ format: z.enum(["bib", "ris"]).default("bib"), finding: uuid.optional() }), req.query);
+  const references = await listReferences(scopeOf(res).workspaceId, finding);
+  res.setHeader("Content-Type", format === "bib" ? "application/x-bibtex; charset=utf-8" : "application/x-research-info-systems; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="labtrace-references.${format}"`);
+  res.end(format === "bib" ? toBibtex(references) : toRis(references));
 }));
 
 researchRouter.post("/documents/text", canWrite, uploadRateLimiter, route(async (req, res) => {
@@ -88,9 +140,19 @@ researchRouter.get("/documents/:id", route(async (req, res) => {
 }));
 
 researchRouter.patch("/documents/:id", canWrite, route(async (req, res) => {
-  const { title } = parse(z.object({ title: text(240).min(2) }).strict(), req.body);
-  await renameDocument(scopeOf(res), uuidParam(req, "id", "That source"), title);
-  res.json({ status: "updated" });
+  const { title, doi, confirmed } = parse(z.object({ title: text(240).min(2).optional(), doi: text(300).min(5).optional(), confirmed: z.boolean().default(false) }).strict(), req.body);
+  const id = uuidParam(req, "id", "That source");
+  if (title) await renameDocument(scopeOf(res), id, title);
+  if (!doi) { res.json({ status: "updated" }); return; }
+  const work = await findWork(doi);
+  if (!work) throw new AppError(404, "DOI_NOT_FOUND", "No paper is registered under that DOI.");
+  res.json({ status: "updated", flag: await identifySource(scopeOf(res), id, work, confirmed), registeredTitle: work.title });
+}));
+
+/** “I know about the retraction, keep it.” Findings that rely on it still need their own review. */
+researchRouter.post("/documents/:id/acknowledge", canWrite, route(async (req, res) => {
+  await acknowledgeFlag(scopeOf(res), uuidParam(req, "id", "That source"));
+  res.json({ status: "acknowledged" });
 }));
 
 researchRouter.delete("/documents/:id", canWrite, route(async (req, res) => {
@@ -168,6 +230,13 @@ researchRouter.post("/findings", canWrite, route(async (req, res) => {
 }));
 
 researchRouter.get("/findings/:id", route(async (req, res) => { res.json(await getFinding(scopeOf(res).workspaceId, uuidParam(req, "id", "That finding"))); }));
+
+/** The finding with its evidence and citations, for people without an account. */
+researchRouter.get("/findings/:id/report", route(async (req, res) => {
+  const finding = await getFinding(scopeOf(res).workspaceId, uuidParam(req, "id", "That finding"));
+  res.setHeader("Content-Disposition", "attachment; filename=\"finding.md\"");
+  res.type("text/markdown; charset=utf-8").send(findingReport(finding, principalOf(res).workspaceName));
+}));
 
 researchRouter.post("/findings/:id/review", canWrite, route(async (req, res) => {
   const input = parse(z.object({ status: findingStatus.optional(), statement: statement.optional(), reason: text(1_000).optional() }).strict(), req.body);

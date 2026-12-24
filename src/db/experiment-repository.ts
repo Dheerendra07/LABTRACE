@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { notFound, AppError } from "../lib/http";
 import { createSimilarity } from "../research/similarity";
 import { database, recordActivity, withTransaction, type Scope } from "./pool";
@@ -20,6 +21,9 @@ export interface ExperimentInput {
 const COLUMNS = `e.id, e.title, e.hypothesis, e.method_summary AS "methodSummary", e.learnings, e.outcome_status AS "outcomeStatus",
   e.metrics, e.environment, e.tags, e.parent_experiment_id AS "parentExperimentId", e.is_synthetic AS "isSynthetic",
   e.created_at AS "createdAt", e.updated_at AS "updatedAt", u.display_name AS "createdBy"`;
+
+/** What an experiment says, as opposed to how it is filed. */
+const RECORD = "title, hypothesis, method_summary, learnings, outcome_status, metrics, environment";
 
 /** A repeat must point at a real experiment here, and lineage can never loop. */
 async function checkParent(client: import("pg").PoolClient, scope: Scope, parentId: string | null | undefined, selfId?: string): Promise<void> {
@@ -60,22 +64,31 @@ export async function updateExperiment(scope: Scope, id: string, input: Partial<
   if (input.tags !== undefined) fields.push(["tags", input.tags]);
   if (input.parentExperimentId !== undefined) fields.push(["parent_experiment_id", input.parentExperimentId]);
   if (!fields.length) return;
-  // Tags and lineage are organisation, not results: they must not trigger evidence reviews.
-  const contentChanged = fields.some(([column]) => !["tags", "parent_experiment_id"].includes(column));
   await withTransaction(async (client) => {
     await checkParent(client, scope, input.parentExperimentId, id);
-    const before = await client.query<{ title: string; outcome_status: string }>("SELECT title, outcome_status FROM experiments WHERE id = $1 AND workspace_id = $2 FOR UPDATE", [id, scope.workspaceId]);
+    const before = await client.query<Record<string, unknown> & { title: string; outcome_status: string }>(`SELECT ${RECORD}, tags, parent_experiment_id FROM experiments WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, [id, scope.workspaceId]);
     if (!before.rows[0]) throw notFound("That experiment");
     await client.query(
-      `UPDATE experiments SET ${fields.map(([column], index) => `${column} = $${index + 3}`).join(", ")}${contentChanged ? ", updated_at = now()" : ""} WHERE id = $1 AND workspace_id = $2`,
+      `UPDATE experiments SET ${fields.map(([column], index) => `${column} = $${index + 3}`).join(", ")} WHERE id = $1 AND workspace_id = $2`,
       [id, scope.workspaceId, ...fields.map(([, value]) => value)]);
+    const after = await client.query<Record<string, unknown>>(`SELECT ${RECORD}, tags, parent_experiment_id FROM experiments WHERE id = $1`, [id]);
+    const differs = (column: string) => !isDeepStrictEqual(before.rows[0]![column], after.rows[0]![column]);
+    // Forms send every field, so only a real difference counts as an edit. Tags and
+    // lineage are organisation, not results: they must not trigger evidence reviews.
+    const changed = RECORD.split(", ").filter(differs);
+    if (changed.length) {
+      const { tags: _tags, parent_experiment_id: _parent, ...record } = before.rows[0];
+      await client.query("INSERT INTO experiment_revisions (workspace_id, experiment_id, before, changed, changed_by) VALUES ($1,$2,$3::jsonb,$4,$5)", [scope.workspaceId, id, JSON.stringify(record), changed, scope.userId]);
+      await client.query("UPDATE experiments SET updated_at = now() WHERE id = $1", [id]);
+    } else if (!differs("tags") && !differs("parent_experiment_id")) return;
     const outcome = input.outcomeStatus && input.outcomeStatus !== before.rows[0].outcome_status ? { from: before.rows[0].outcome_status, to: input.outcomeStatus } : {};
-    await recordActivity(client, scope, "experiment.updated", "experiment", id, { title: input.title ?? before.rows[0].title, changed: fields.map(([column]) => column), ...outcome });
+    await recordActivity(client, scope, "experiment.updated", "experiment", id, { title: input.title ?? before.rows[0].title, changed: changed.length ? changed : ["organisation"], ...outcome });
   });
 }
 
 export async function deleteExperiment(scope: Scope, id: string): Promise<void> {
   await withTransaction(async (client) => {
+    await client.query("UPDATE findings SET evidence_lost_at = now() WHERE workspace_id = $2 AND id IN (SELECT finding_id FROM finding_experiments WHERE experiment_id = $1)", [id, scope.workspaceId]);
     const deleted = await client.query<{ title: string }>("DELETE FROM experiments WHERE id = $1 AND workspace_id = $2 RETURNING title", [id, scope.workspaceId]);
     if (!deleted.rows[0]) throw notFound("That experiment");
     await recordActivity(client, scope, "experiment.deleted", "experiment", id, { title: deleted.rows[0].title });
@@ -93,7 +106,7 @@ export async function getExperiment(workspaceId: string, id: string): Promise<un
   const db = database();
   const experiment = await db.query(`SELECT ${COLUMNS} FROM experiments e LEFT JOIN users u ON u.id = e.created_by WHERE e.id = $1 AND e.workspace_id = $2`, [id, workspaceId]);
   if (!experiment.rows[0]) throw notFound("That experiment");
-  const [lineage, findings] = await Promise.all([
+  const [lineage, findings, revisions] = await Promise.all([
     // The whole family: walk up to the first attempt, then down through every repeat.
     db.query(
       `WITH RECURSIVE up AS (
@@ -104,9 +117,12 @@ export async function getExperiment(workspaceId: string, id: string): Promise<un
          UNION SELECT e.id FROM experiments e JOIN down ON e.parent_experiment_id = down.id
        ) SELECT e.id, e.title, e.outcome_status AS "outcomeStatus", e.created_at AS "createdAt" FROM experiments e JOIN down USING (id) ORDER BY e.created_at`, [id]),
     db.query(
-      `SELECT f.id, f.statement, f.status, fe.evidence_role AS role FROM finding_experiments fe JOIN findings f ON f.id = fe.finding_id WHERE fe.experiment_id = $1`, [id])
+      `SELECT f.id, f.statement, f.status, fe.evidence_role AS role FROM finding_experiments fe JOIN findings f ON f.id = fe.finding_id WHERE fe.experiment_id = $1`, [id]),
+    db.query(
+      `SELECT r.before, r.changed, r.created_at AS "at", u.display_name AS "by" FROM experiment_revisions r LEFT JOIN users u ON u.id = r.changed_by
+       WHERE r.experiment_id = $1 ORDER BY r.id DESC LIMIT 100`, [id])
   ]);
-  return { ...experiment.rows[0], lineage: lineage.rows, findings: findings.rows };
+  return { ...experiment.rows[0], lineage: lineage.rows, findings: findings.rows, revisions: revisions.rows };
 }
 
 export interface PriorAttempt {

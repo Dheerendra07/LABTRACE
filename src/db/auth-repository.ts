@@ -3,6 +3,8 @@ import { AppError } from "../lib/http";
 import { sha256 } from "../lib/text";
 import { database, recordActivity, withTransaction, type Db } from "./pool";
 
+export const RESEARCH_FIELDS = ["lab", "computational", "clinical", "social", "humanities", "engineering", "general"] as const;
+export type ResearchField = (typeof RESEARCH_FIELDS)[number];
 export type WorkspaceRole = "owner" | "admin" | "researcher" | "viewer";
 
 export interface PublicUser {
@@ -12,6 +14,8 @@ export interface PublicUser {
   role: WorkspaceRole;
   workspaceId: string;
   workspaceName: string;
+  /** What kind of research this is; null until someone says. Shapes wording, nothing else. */
+  workspaceField: ResearchField | null;
 }
 
 export interface IssuedSession {
@@ -46,7 +50,7 @@ export async function issueSession(db: Db, userId: string, workspaceId: string, 
     [userId, workspaceId, sha256(sessionToken), sha256(csrfToken), deviceLabel]
   );
   const user = await db.query<PublicUser>(
-    `SELECT u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName"
+    `SELECT u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField"
      FROM users u JOIN workspace_members wm ON wm.user_id = u.id JOIN workspaces w ON w.id = wm.workspace_id
      WHERE u.id = $1 AND w.id = $2`,
     [userId, workspaceId]
@@ -207,7 +211,7 @@ export async function getSessionByToken(sessionToken: string): Promise<Authentic
   const db = database();
   const result = await db.query<PublicUser & { sessionId: string; csrfHash: string; stale: boolean }>(
     `SELECT s.id AS "sessionId", s.csrf_hash AS "csrfHash", s.last_seen_at < now() - interval '5 minutes' AS stale,
-            u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName"
+            u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField"
      FROM user_sessions s
      JOIN users u ON u.id = s.user_id
      JOIN workspace_members wm ON wm.user_id = u.id
@@ -265,6 +269,10 @@ export async function addWorkspace(sessionId: string, userId: string, name: stri
     await client.query("UPDATE user_sessions SET workspace_id = $2 WHERE id = $1", [sessionId, id]);
     return id;
   });
+}
+
+export async function setWorkspaceField(workspaceId: string, field: ResearchField): Promise<void> {
+  await database().query("UPDATE workspaces SET field = $2, updated_at = now() WHERE id = $1", [workspaceId, field]);
 }
 
 export async function renameWorkspace(workspaceId: string, userId: string, name: string): Promise<void> {

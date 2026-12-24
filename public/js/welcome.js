@@ -68,7 +68,7 @@ export async function welcome(root, { invite, onSignedIn }) {
     h("section", { class: "hero" },
       h("div", { class: "brand", style: { padding: 0 } }, logo(), "LABTRACE"),
       h("h1", {}, "Remember what your research taught you."),
-      h("p", { class: "lead" }, "Keep papers, experiments and findings in one private place, including the ones that didn’t work.")),
+      h("p", { class: "lead" }, "Keep papers, experiments and findings in one private place, and know when something you relied on no longer holds.")),
     h("section", { class: "auth" },
       offline,
       inviteProblem && notice("warn", "alert", "This invitation can’t be used", inviteProblem),
@@ -76,7 +76,7 @@ export async function welcome(root, { invite, onSignedIn }) {
       tabs, panel),
     h("section", { class: "why" },
       promise("repeat", "Don’t run the same dead end twice", "Describe an experiment and see at once if you, or your team, already tried it."),
-      promise("alert", "Know when the ground shifts", "When a paper is revised, every finding that relied on a changed passage is flagged."),
+      promise("alert", "Know when the ground shifts", "If a paper you cite is retracted or revised, every finding that rests on it is flagged."),
       promise("shield", "See what each answer rests on", "Answers quote your own sources and come with a receipt you can check later."))));
   if (inviteProblem) toast(inviteProblem, true);
 }

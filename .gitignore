@@ -9,3 +9,4 @@ coverage/
 .vscode/
 .idea/
 storage/
+.labtrace-data*/

@@ -15,7 +15,7 @@ export async function loadEvidence(workspaceId: string, ids: string[], db: Db = 
     records.set(record.id, { ...record, contentSha256: record.contentSha256 ?? sha256(record.text) });
 
   const passages = await db.query(
-    `SELECT dc.id, dc.content, dc.page_start, d.id AS document_id, d.title, dv.id AS version_id, dv.version_number,
+    `SELECT dc.id, dc.content, dc.page_start, d.id AS document_id, d.title, d.flag, dv.id AS version_id, dv.version_number,
             dv.source_file_name, dv.mime_type, dv.ingested_at,
             (SELECT max(version_number) FROM document_versions l WHERE l.document_id = d.id) AS latest
      FROM document_chunks dc
@@ -28,6 +28,7 @@ export async function loadEvidence(workspaceId: string, ids: string[], db: Db = 
       id: row.id, sourceType: row.mime_type === "application/pdf" ? "uploaded_pdf" : "text_source", title: row.title, text: row.content,
       documentId: row.document_id, versionId: row.version_id, version: row.version_number, latestVersion: row.latest,
       ...(row.page_start && row.mime_type === "application/pdf" ? { page: row.page_start } : {}),
+      ...(row.flag ? { flag: row.flag } : {}),
       fileName: row.source_file_name, recordedAt: row.ingested_at.toISOString()
     });
   }
@@ -50,11 +51,18 @@ export async function loadEvidence(workspaceId: string, ids: string[], db: Db = 
     });
   }
 
-  const findings = await db.query("SELECT id, statement, status, created_at FROM findings WHERE workspace_id = $1 AND id = ANY($2::uuid[])", args);
+  const findings = await db.query(
+    `SELECT f.id, f.statement, f.status, f.created_at,
+            (f.evidence_lost_at > coalesce(f.reviewed_at, '-infinity') OR EXISTS (
+               SELECT 1 FROM finding_evidence fe JOIN document_chunks c ON c.id = fe.chunk_id
+               JOIN document_versions v ON v.id = c.document_version_id JOIN documents d ON d.id = v.document_id
+               WHERE fe.finding_id = f.id AND d.flag IN ('retracted', 'concern')
+                 AND d.flagged_at > fe.created_at AND d.flagged_at > coalesce(f.reviewed_at, '-infinity'))) IS TRUE AS unsettled
+     FROM findings f WHERE f.workspace_id = $1 AND f.id = ANY($2::uuid[])`, args);
   for (const row of findings.rows) {
     add({
       id: row.id, sourceType: "research_finding", title: row.statement.length > 90 ? `${row.statement.slice(0, 88)}…` : row.statement,
-      status: row.status, recordedAt: row.created_at.toISOString(),
+      status: row.status, recordedAt: row.created_at.toISOString(), ...(row.unsettled ? { flag: "unsettled" } : {}),
       text: `Finding: ${row.statement}\nAssessed by the team as: ${row.status}.`
     });
   }

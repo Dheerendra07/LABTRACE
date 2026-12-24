@@ -1,4 +1,5 @@
 import { api, button, canWrite, card, confirmSheet, empty, field, form, glyph, group, h, icon, input, plural, refresh, row, s, sheet, STATUS, toast } from "./core.js";
+import { Noun, noun } from "./fields.js";
 
 const KINDS = { source: ["file", "Sources", "library"], experiment: ["flask", "Experiments", "experiments"], finding: ["finding", "Findings", "findings"], topic: ["map", "Topics"] };
 const TOPIC_TYPES = { question: "Question", hypothesis: "Hypothesis", method: "Method", dataset: "Dataset", model: "Model", metric: "Metric", researcher: "Person", code_version: "Code version" };
@@ -106,9 +107,9 @@ export async function map() {
     node: nodes.length ? [
       h("p", { class: "subtitle" }, "Evidence and repeats connect on their own. Add topics to tie ideas together."),
       h("div", { class: "card", style: { marginBottom: "14px" } }, drawing(nodes, edges, pick)),
-      h("div", { class: "legend", style: { margin: "0 4px 26px" } }, present.map((kind) => h("span", {}, s("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" }, s("circle", { cx: 7, cy: 7, r: 6, class: `kind-${kind}` })), KINDS[kind][1])), edges.some((edge) => edge.label === "contradicts") && h("span", {}, "Dashed red: contradicts")),
+      h("div", { class: "legend", style: { margin: "0 4px 26px" } }, present.map((kind) => h("span", {}, s("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" }, s("circle", { cx: 7, cy: 7, r: 6, class: `kind-${kind}` })), kind === "experiment" ? Noun(2) : KINDS[kind][1])), edges.some((edge) => edge.label === "contradicts") && h("span", {}, "Dashed red: contradicts")),
       topics.length > 1 && canWrite() && h("div", { class: "actions" }, button("Connect topics", () => connect(), "soft", "link")),
       edges.length > 0 && group("Connections", card(edges.slice(0, 60).map((edge) => { const a = byId.get(edge.from); const b = byId.get(edge.to); return row({ title: a.name, sub: `${edge.label === "context" ? "gives context to" : edge.label} ${b.name}`, onclick: () => pick(a) }); })), edges.length > 60 && h("p", { class: "group-note" }, `Showing 60 of ${plural(edges.length, "connection")}.`))
-    ] : empty("map", "Nothing to map yet", "As you add sources, experiments and findings, they appear here with the links between them.", canWrite() && button("Add a topic", addTopic))
+    ] : empty("map", "Nothing to map yet", `As you add sources, ${noun(2)} and findings, they appear here with the links between them.`, canWrite() && button("Add a topic", addTopic))
   };
 }

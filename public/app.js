@@ -3,6 +3,7 @@ import { activity, people, settings } from "./js/account.js";
 import { api, button, empty, go, h, icon, row, glyph, sheet, state, toast, whenSignedOut } from "./js/core.js";
 import { experiment, experiments } from "./js/experiments.js";
 import { finding, findings } from "./js/findings.js";
+import { applyField, Noun, noun } from "./js/fields.js";
 import { conflict, home } from "./js/home.js";
 import { kindIcon, linkFor, whereText } from "./js/evidence.js";
 import { library, source } from "./js/library.js";
@@ -18,7 +19,8 @@ const ROUTES = [
   [/^\/conflicts\/(?<left>[\w-]+)\/(?<right>[\w-]+)$/, conflict, "home"],
   [/^\/map$/, map, "map"], [/^\/activity$/, activity, "activity"], [/^\/people$/, people, "people"], [/^\/settings$/, settings, "settings"]
 ];
-const TABS = [["home", "home", "Home"], ["ask", "ask", "Ask"], ["library", "library", "Library"], ["experiments", "flask", "Experiments"], ["findings", "finding", "Findings"]];
+const ASK = ["ask", "ask", "Ask"];
+const tabs = () => [["home", "home", "Home"], ["library", "library", "Library"], ["experiments", "flask", Noun(2)], ["findings", "finding", "Findings"]];
 const MORE = [["map", "map", "Map"], ["activity", "activity", "Activity"], ["people", "people", "People"], ["settings", "settings", "Settings"]];
 
 let shell = null;
@@ -31,7 +33,7 @@ function searchSheet() {
   sheet("Search", (close) => {
     const results = h("div");
     let timer; let query = 0;
-    const box = h("input", { type: "search", placeholder: "Papers, experiments, findings", "aria-label": "Search", oninput: () => {
+    const box = h("input", { type: "search", placeholder: `Papers, ${noun(2)}, findings`, "aria-label": "Search", oninput: () => {
       clearTimeout(timer);
       timer = setTimeout(async () => {
         const mine = ++query;
@@ -57,9 +59,9 @@ function buildShell() {
   shell = { topbar, page, workspace };
   root.replaceChildren(h("div", { class: "shell" },
     h("nav", { class: "sidebar", "aria-label": "Sections" }, h("a", { class: "brand", href: "#/home", style: { color: "inherit" } }, h("img", { class: "mark", src: "/console/icon.svg", alt: "" }), h("span", {}, "LABTRACE", workspace)),
-      TABS.map(link("side-link")), h("button", { class: "side-link", type: "button", onclick: searchSheet }, icon("search"), "Search"), h("div", { class: "side-gap" }), MORE.map(link("side-link"))),
+      [tabs()[0], ASK, ...tabs().slice(1)].map(link("side-link")), h("button", { class: "side-link", type: "button", onclick: searchSheet }, icon("search"), "Search"), h("div", { class: "side-gap" }), MORE.map(link("side-link"))),
     h("main", { class: "main" }, topbar, page)),
-  h("nav", { class: "tabbar", "aria-label": "Sections" }, TABS.map(link("tab"))));
+  h("nav", { class: "dock", "aria-label": "Sections" }, h("div", { class: "tabbar" }, tabs().map(link("tab"))), h("a", { class: "ask-button", href: "#/ask", "data-tab": "ask", "aria-label": "Ask" }, icon("ask"))));
   nameWorkspace();
 }
 const nameWorkspace = () => { if (shell) shell.workspace.textContent = state.user.workspaceName; };
@@ -113,6 +115,7 @@ function signedOut() {
 
 async function enter(joined) {
   Object.assign(state, await api.get("/auth/me"));
+  applyField();
   shell = null; currentHash = ""; previousDepth = 0;
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
   await render();
@@ -141,9 +144,13 @@ async function start() {
 }
 
 whenSignedOut(signedOut);
-addEventListener("hashchange", () => render());
+addEventListener("hashchange", () => {
+  // The phone's back button leaves the screen a sheet belongs to, so the sheet goes too.
+  if (state.user) for (const open of document.querySelectorAll("dialog[open]:not(.closing)")) open.dispatchEvent(new Event("cancel", { cancelable: true }));
+  void render();
+});
 addEventListener("scroll", onScroll, { passive: true });
 addEventListener("labtrace:refresh", () => render({ keepScroll: true }));
-addEventListener("labtrace:account", () => { nameWorkspace(); void render({ keepScroll: true }); });
+addEventListener("labtrace:account", () => { applyField(); buildShell(); void render({ keepScroll: true }); });
 addEventListener("keydown", (event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && state.user && !document.querySelector("dialog[open]")) { event.preventDefault(); searchSheet(); } });
 start().catch((error) => root.replaceChildren(h("div", { class: "welcome" }, empty("alert", "LABTRACE couldn’t start", error.message, button("Try again", () => location.reload())))));

@@ -3,11 +3,13 @@
 One Node.js process, one PostgreSQL database, and a browser app with no build step. Moss is optional.
 
 ```
-public/            Browser app (ES modules). js/core.js holds shared parts; one file per screen.
+public/            Browser app (ES modules). js/core.js holds shared parts; js/fields.js the wording
+                   for each kind of research; one file per screen.
 src/routes/        HTTP: validates input, applies roles, calls repositories.
 src/db/            All SQL. Every function takes the workspace it may touch.
-src/research/      Pure logic: citations, grounding, drift, similarity, rank fusion.
-src/services/      PDF reading, retrieval, the Moss adapter.
+src/research/      Pure logic: citations, grounding, drift, similarity, rank fusion,
+                   reference formats, reports.
+src/services/      PDF reading, retrieval, the paper registry and its weekly check, the Moss adapter.
 database/migrations/
 ```
 
@@ -21,7 +23,16 @@ database/migrations/
 
 ## Evidence drift
 
-A finding links to exact passages in an exact version. When a newer version exists, `research/drift.ts` looks for each cited sentence anywhere in its text. All present means no alarm; otherwise the finding needs a review until someone records one. Experiments edited after being linked are treated the same way.
+A finding links to exact passages in an exact version. When a newer version exists, `research/drift.ts` looks for each cited sentence anywhere in its text. All present means no alarm; otherwise the finding needs a review until someone records one. An experiment edited after being linked is compared with how it was when linked, so saving it unchanged or changing its tags raises nothing, and a real change is shown before and after. Deleting cited evidence marks the finding too.
+
+## Watching papers
+
+`services/registry.ts` looks a DOI up at Crossref, or DataCite for preprints and datasets. `services/paper-watch.ts` runs shortly after start and every 30 minutes, claiming papers not checked for a week. Claims are locked in the database, so two instances don't check the same paper, and a server that sleeps catches up when it wakes. If the registry is unreachable, papers are released and tried again.
+
+- Retractions and expressions of concern flag the paper and every finding linked to it before the notice. Corrections and new preprint versions show on the paper only.
+- A retracted paper stops counting for or against a finding.
+- A finding stays `unsettled` in search and answers until someone reviews it.
+- A PDF's DOI is only accepted if the registered title appears in the PDF, because papers cite other papers' DOIs. One typed by hand that doesn't match has to be confirmed.
 
 ## Tamper-evident log
 
@@ -36,4 +47,4 @@ A database trigger gives each `audit_events` row a sequence number, the previous
 
 ## Known limits
 
-Rate limits live in memory, so running several instances needs a shared store. PDFs are parsed in the web process, two at a time. Similarity and conflict checks compare shared wording, so they can miss a match phrased in completely different words.
+Retraction checks are only as good as the registries: papers without a DOI are not watched, and some publishers report late. Rate limits live in memory, so running several instances needs a shared store. PDFs are parsed in the web process, two at a time. Similarity and conflict checks compare shared wording, so they can miss a match phrased in completely different words.

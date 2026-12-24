@@ -49,3 +49,33 @@ jobs:
         run: for file in public/app.js public/js/*.js; do node --check "$file"; done
       - name: Verify dependency audit
         run: npm audit
+
+  # The image Render runs, started against an empty database.
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: labtrace
+          POSTGRES_USER: labtrace
+          POSTGRES_PASSWORD: labtrace_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U labtrace -d labtrace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t labtrace .
+      - name: Start it and wait until the database is migrated and connected
+        run: |
+          docker run -d --name labtrace --network host -e DATABASE_URL=postgresql://labtrace:labtrace_ci_password@localhost:5432/labtrace labtrace
+          curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-all-errors http://localhost:4000/health/ready
+          curl --fail --silent --show-error http://localhost:4000/api/v1/auth/status
+          curl --fail --silent --show-error --output /dev/null http://localhost:4000/console/js/fields.js
+      - name: Show the log if it failed
+        if: failure()
+        run: docker logs labtrace

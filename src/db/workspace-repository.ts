@@ -3,6 +3,7 @@ import { receiptDigest } from "../research/evidence";
 import type { CitationReference } from "../research/types";
 import { loadEvidence } from "./evidence-store";
 import { findConflicts, listFindings } from "./finding-repository";
+import { watchSummary } from "./paper-repository";
 import { database, recordActivity, withTransaction, type Scope } from "./pool";
 
 // Answers and receipts ---------------------------------------------------------
@@ -45,7 +46,8 @@ export async function getAnswer(workspaceId: string, id: string): Promise<unknow
   ]);
   const sources = answer.evidence.map((item) => {
     const now = records.get(item.sourceId);
-    const state = !now ? "deleted" : now.contentSha256 !== item.contentSha256 ? "changed"
+    const newlyFlagged = now && now.flag && now.flag !== "corrected" && now.flag !== item.flag;
+    const state = !now ? "deleted" : newlyFlagged ? now.flag : now.contentSha256 !== item.contentSha256 ? "changed"
       : now.version && now.latestVersion && now.version < now.latestVersion ? "newer_version" : "intact";
     return { label: item.label, state };
   });
@@ -92,7 +94,7 @@ export async function verifyActivity(workspaceId: string): Promise<{ intact: boo
 
 export async function getOverview(workspaceId: string): Promise<unknown> {
   const db = database();
-  const [counts, findings, conflicts, activity] = await Promise.all([
+  const [counts, findings, conflicts, activity, watch] = await Promise.all([
     db.query(
       `SELECT (SELECT count(*)::int FROM documents WHERE workspace_id = $1) AS sources,
               (SELECT count(*)::int FROM findings WHERE workspace_id = $1) AS findings,
@@ -105,16 +107,24 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
               count(*) FILTER (WHERE outcome_status = 'not_run')::int AS planned,
               count(*) FILTER (WHERE outcome_status IN ('failed', 'inconclusive') AND learnings IS NULL)::int AS "withoutLesson"
        FROM experiments WHERE workspace_id = $1`, [workspaceId]),
-    listFindings(workspaceId), findConflicts(workspaceId), listActivity(workspaceId, 6)
+    listFindings(workspaceId), findConflicts(workspaceId), listActivity(workspaceId, 6), watchSummary(workspaceId)
   ]);
-  const brief = (finding: (typeof findings)[number]) => ({ id: finding.id, statement: finding.statement, status: finding.status, suggestedStatus: finding.suggestedStatus });
+  // The most serious reason first: people see one line per finding.
+  const reasonFor = ({ evidence, evidenceLost }: (typeof findings)[number]) => {
+    const moved = evidence.filter((item) => item.needsReview);
+    return moved.some((item) => item.flag === "retracted") ? "retracted" : moved.some((item) => item.flag === "concern") ? "concern" : evidenceLost ? "lost" : "changed";
+  };
+  const brief = (finding: (typeof findings)[number]) => ({ id: finding.id, statement: finding.statement, status: finding.status, suggestedStatus: finding.suggestedStatus, reason: reasonFor(finding) });
   return {
     counts: counts.rows[0],
     attention: {
       drifted: findings.filter((finding) => finding.needsReview).map(brief),
       mismatched: findings.filter((finding) => !finding.needsReview && finding.balance.contradicts > 0 && finding.status === "supported").map(brief),
-      conflicts
+      // Marked supported while nothing trustworthy supports it.
+      unsupported: findings.filter((finding) => !finding.needsReview && finding.status === "supported" && !finding.balance.supports && !finding.balance.contradicts).map(brief),
+      conflicts, papers: watch.flagged
     },
+    watch: { papers: watch.papers, checkedAt: watch.checkedAt },
     activity
   };
 }
@@ -181,10 +191,11 @@ export async function exportWorkspace(scope: Scope): Promise<Record<string, unkn
     format: "labtrace-export-v1",
     exportedAt: new Date().toISOString(),
     workspace: (await all("SELECT id, name, created_at FROM workspaces WHERE id = $1"))[0],
-    sources: await all(`SELECT d.id, d.title, d.document_type, v.version_number, v.source_file_name, v.sha256, v.byte_size, v.ingested_at,
+    sources: await all(`SELECT d.id, d.title, d.document_type, d.doi, d.authors, d.published_year, d.venue, d.flag, v.version_number, v.source_file_name, v.sha256, v.byte_size, v.ingested_at,
       (SELECT json_agg(json_build_object('id', c.id, 'page', c.page_start, 'text', c.content) ORDER BY c.ordinal) FROM document_chunks c WHERE c.document_version_id = v.id) AS passages
       FROM documents d JOIN document_versions v ON v.document_id = d.id WHERE d.workspace_id = $1 ORDER BY d.created_at, v.version_number`),
     experiments: await all("SELECT id, title, hypothesis, method_summary, learnings, outcome_status, metrics, environment, tags, parent_experiment_id, created_at, updated_at FROM experiments WHERE workspace_id = $1 ORDER BY created_at"),
+    experimentRevisions: await all("SELECT experiment_id, before, changed, created_at FROM experiment_revisions WHERE workspace_id = $1 ORDER BY id"),
     findings: await listFindings(scope.workspaceId),
     answers: await all("SELECT id, question, answer, mode, model, evidence, grounding, receipt_sha256, created_at FROM research_answers WHERE workspace_id = $1 ORDER BY created_at"),
     map: await getMap(scope.workspaceId),

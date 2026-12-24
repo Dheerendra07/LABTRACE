@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { AppError, notFound } from "../lib/http";
 import { comparePassage, type DriftState } from "../research/drift";
 import { createSimilarity } from "../research/similarity";
+import type { Flag } from "./paper-repository";
 import { database, recordActivity, withTransaction, type Db, type Scope } from "./pool";
 
 export type FindingStatus = "supported" | "contradicted" | "inconclusive" | "unknown";
@@ -12,6 +14,9 @@ interface EvidenceView {
   documentId?: string; version?: number; latestVersion?: number; page?: number | null; outcome?: string;
   /** "changed" is the experiment equivalent of a reworded passage. */
   drift: DriftState | "changed"; missing?: string[]; needsReview: boolean;
+  /** What an edited experiment said when it was linked. */
+  changes?: Array<{ field: string; from: unknown; to: unknown }>;
+  flag?: Flag | null; doi?: string | null; authors?: string[]; year?: number | null; venue?: string | null; isReference?: boolean;
 }
 
 export interface FindingView {
@@ -19,6 +24,8 @@ export interface FindingView {
   evidence: EvidenceView[];
   balance: { supports: number; contradicts: number; context: number };
   suggestedStatus: FindingStatus;
+  /** A cited source or experiment was deleted after the last review. */
+  evidenceLost: boolean;
   needsReview: boolean;
 }
 
@@ -113,17 +120,18 @@ export function suggestStatus(supports: number, contradicts: number): FindingSta
 
 export async function listFindings(workspaceId: string, onlyId?: string): Promise<FindingView[]> {
   const db = database();
-  const findings = await db.query<Omit<FindingView, "evidence" | "balance" | "suggestedStatus" | "needsReview">>(
+  const findings = await db.query<Omit<FindingView, "evidence" | "balance" | "suggestedStatus" | "needsReview" | "evidenceLost"> & { lostAt: Date | null }>(
     `SELECT f.id, f.statement, f.status, f.source_kind AS "sourceKind", f.created_at AS "createdAt", f.updated_at AS "updatedAt",
-            f.reviewed_at AS "reviewedAt", u.display_name AS "createdBy"
+            f.reviewed_at AS "reviewedAt", f.evidence_lost_at AS "lostAt", u.display_name AS "createdBy"
      FROM findings f LEFT JOIN users u ON u.id = f.created_by
      WHERE f.workspace_id = $1 AND ($2::uuid IS NULL OR f.id = $2) ORDER BY f.updated_at DESC LIMIT 300`, [workspaceId, onlyId ?? null]);
   const ids = findings.rows.map((row) => row.id);
   if (!ids.length) return [];
 
-  const [passages, experiments] = await Promise.all([
+  const [passages, experiments, revisions] = await Promise.all([
     db.query(
-      `SELECT fe.finding_id, fe.evidence_role, fe.note, c.id, c.content, c.page_start, d.id AS document_id, d.title, v.version_number, v.mime_type,
+      `SELECT fe.finding_id, fe.evidence_role, fe.note, c.id, c.content, c.page_start, d.id AS document_id, d.title, v.version_number, v.mime_type, v.is_reference,
+              d.flag, d.flagged_at, d.doi, d.authors, d.published_year, d.venue, fe.created_at AS linked_at,
               l.version_number AS latest_version, l.id AS latest_id, l.ingested_at AS latest_at
        FROM finding_evidence fe JOIN document_chunks c ON c.id = fe.chunk_id JOIN document_versions v ON v.id = c.document_version_id
        JOIN documents d ON d.id = v.document_id
@@ -131,8 +139,14 @@ export async function listFindings(workspaceId: string, onlyId?: string): Promis
        WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at, c.ordinal`, [ids]),
     db.query(
       `SELECT fe.finding_id, fe.evidence_role, fe.note, fe.created_at AS linked_at, e.id, e.title, e.outcome_status, e.updated_at,
+              e.hypothesis, e.method_summary, e.learnings, e.metrics, e.environment,
               coalesce(e.learnings, e.hypothesis, e.method_summary, '') AS quote
-       FROM finding_experiments fe JOIN experiments e ON e.id = fe.experiment_id WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at`, [ids])
+       FROM finding_experiments fe JOIN experiments e ON e.id = fe.experiment_id WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at`, [ids]),
+    // The first edit after linking holds what the record said at that moment.
+    db.query<{ finding_id: string; experiment_id: string; before: Record<string, unknown> }>(
+      `SELECT DISTINCT ON (fe.finding_id, r.experiment_id) fe.finding_id, r.experiment_id, r.before
+       FROM finding_experiments fe JOIN experiment_revisions r ON r.experiment_id = fe.experiment_id AND r.created_at > fe.created_at
+       WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.finding_id, r.experiment_id, r.id`, [ids])
   ]);
 
   const outdated = [...new Set(passages.rows.filter((row) => row.version_number < row.latest_version).map((row) => row.latest_id as string))];
@@ -143,34 +157,41 @@ export async function listFindings(workspaceId: string, onlyId?: string): Promis
     for (const row of text.rows) latestText.set(row.id, row.text);
   }
 
-  return findings.rows.map((finding) => {
+  return findings.rows.map(({ lostAt, ...finding }) => {
     const reviewedSince = (at: Date) => Boolean(finding.reviewedAt && finding.reviewedAt >= at);
     const evidence: EvidenceView[] = [
       ...passages.rows.filter((row) => row.finding_id === finding.id).map((row): EvidenceView => {
         const base = {
           sourceId: row.id, kind: "passage" as const, role: row.evidence_role, note: row.note, title: row.title, quote: row.content, documentId: row.document_id,
-          version: row.version_number, latestVersion: row.latest_version, page: row.mime_type === "application/pdf" ? row.page_start : null
+          version: row.version_number, latestVersion: row.latest_version, page: row.mime_type === "application/pdf" ? row.page_start : null,
+          flag: row.flag, doi: row.doi, authors: row.authors, year: row.published_year, venue: row.venue, isReference: row.is_reference
         };
-        if (row.version_number === row.latest_version) return { ...base, drift: "current", needsReview: false };
+        // Linking a paper already known to be retracted is a choice; finding out later is news.
+        const discredited = ["retracted", "concern"].includes(row.flag) && row.flagged_at > row.linked_at && !reviewedSince(row.flagged_at);
+        if (row.version_number === row.latest_version) return { ...base, drift: "current", needsReview: discredited };
         const { state, missing } = comparePassage(row.content, latestText.get(row.latest_id) ?? "");
-        return { ...base, drift: state, missing, needsReview: state !== "carried_over" && !reviewedSince(row.latest_at) };
+        return { ...base, drift: state, missing, needsReview: discredited || (state !== "carried_over" && !reviewedSince(row.latest_at)) };
       }),
       ...experiments.rows.filter((row) => row.finding_id === finding.id).map((row): EvidenceView => {
-        const changed = row.updated_at > row.linked_at;
+        const then = revisions.rows.find((item) => item.finding_id === finding.id && item.experiment_id === row.id)?.before;
+        const changes = Object.entries(then ?? {}).filter(([field, from]) => !isDeepStrictEqual(from, row[field])).map(([field, from]) => ({ field, from, to: row[field] }));
+        // Records edited before revisions were kept can only be compared by date.
+        const changed = then ? changes.length > 0 : row.updated_at > row.linked_at;
         return {
           sourceId: row.id, kind: "experiment", role: row.evidence_role, note: row.note, title: row.title, quote: row.quote, outcome: row.outcome_status,
-          drift: changed ? "changed" : "current", needsReview: changed && !reviewedSince(row.updated_at)
+          drift: changed ? "changed" : "current", ...(changes.length ? { changes } : {}), needsReview: changed && !reviewedSince(row.updated_at)
         };
       })
     ];
-    // Ten passages from one paper are one source, not ten.
-    const independent = (role: EvidenceRole) => new Set(evidence.filter((item) => item.role === role).map((item) => item.documentId ?? item.sourceId)).size;
+    // Ten passages from one paper are one source, not ten. A retracted paper counts for nothing.
+    const independent = (role: EvidenceRole) => new Set(evidence.filter((item) => item.role === role && item.flag !== "retracted").map((item) => item.documentId ?? item.sourceId)).size;
+    const evidenceLost = Boolean(lostAt && !reviewedSince(lostAt));
     const balance = { supports: independent("supports"), contradicts: independent("contradicts"), context: independent("context") };
-    return { ...finding, evidence, balance, suggestedStatus: suggestStatus(balance.supports, balance.contradicts), needsReview: evidence.some((item) => item.needsReview) };
+    return { ...finding, evidence, balance, suggestedStatus: suggestStatus(balance.supports, balance.contradicts), evidenceLost, needsReview: evidenceLost || evidence.some((item) => item.needsReview) };
   });
 }
 
-export async function getFinding(workspaceId: string, id: string): Promise<FindingView & { history: unknown[] }> {
+export async function getFinding(workspaceId: string, id: string): Promise<FindingView & { history: Array<{ from: string | null; to: string; reason: string | null; at: Date; by: string | null }> }> {
   const [finding] = await listFindings(workspaceId, id);
   if (!finding) throw notFound("That finding");
   const history = await database().query(

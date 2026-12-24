@@ -9,6 +9,8 @@
 - **Requests:** CSRF token and same-origin check on every change, a strict Content Security Policy with no inline scripts or styles, and all user text inserted as text, never HTML.
 - **Limits:** per person for questions and uploads, per network for sign-up and failed sign-ins.
 - **Evidence:** provider results are only accepted as ids that exist in the same workspace.
+- **Paper lookups:** only a paper's DOI is sent to Crossref or DataCite, with no workspace, account or contact details. The addresses are fixed in code, so a DOI can't direct a request elsewhere. `LABTRACE_PAPER_CHECKS=false` turns lookups off.
+- **Drafts:** unsent text is kept in that browser only, per account and workspace, and cleared on saving or signing out.
 - **Logs:** request ids, routes and timings. No bodies, questions, cookies or source text.
 
 ## Know before opening it to the public

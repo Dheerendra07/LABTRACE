@@ -21,7 +21,8 @@ export function buildCitationReferences(evidence: RankedEvidence[]): CitationRef
     ...(item.version ? { version: item.version } : {}),
     ...(item.page ? { page: item.page } : {}),
     ...(item.outcome ? { outcome: item.outcome } : {}),
-    ...(item.status ? { status: item.status } : {})
+    ...(item.status ? { status: item.status } : {}),
+    ...(item.flag ? { flag: item.flag } : {})
   }));
 }
 

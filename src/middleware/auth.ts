@@ -78,7 +78,7 @@ async function developmentPrincipal(req: Request): Promise<LabtracePrincipal | n
   if (!workspace.rows[0]) return null;
   return {
     userId: null, sessionId: "", email: "bootstrap@local", displayName: "Development token", role: "owner",
-    workspaceId: workspace.rows[0].id, workspaceName: workspace.rows[0].name
+    workspaceId: workspace.rows[0].id, workspaceName: workspace.rows[0].name, workspaceField: null
   };
 }
 

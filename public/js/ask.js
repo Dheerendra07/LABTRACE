@@ -1,5 +1,6 @@
 import { api, ApiError, button, canWrite, card, confirmSheet, copy, empty, go, group, h, icon, notice, plural, reflow, request, row, glyph, toast, when } from "./core.js";
 import { linkFor, newFindingSheet, whereText, kindIcon } from "./evidence.js";
+import { aNoun, noun } from "./fields.js";
 
 let pending = "";
 
@@ -26,7 +27,7 @@ export async function ask() {
     node: [
       composer(),
       answers.length ? group("Earlier questions", card(answers.map((item) => row({ href: `#/ask/${item.id}`, lead: glyph("ask"), title: item.question, sub: `${item.askedBy || "Someone"}, ${when(item.createdAt)} · ${plural(item.sources, "source")}` }))))
-        : empty("ask", "Ask in your own words", "Answers come only from your sources, experiments and findings. If the answer isn’t there, LABTRACE says so.")
+        : empty("ask", "Ask in your own words", `Answers come only from your sources, ${noun(2)} and findings. If the answer isn’t there, LABTRACE says so.`)
     ]
   };
 }
@@ -58,7 +59,7 @@ function groundingNotice({ mode, grounding, model }) {
   return notice("warn", "alert", `Check ${plural(doubtful.length, "sentence")} before relying on this`, h("ul", { style: { paddingLeft: "18px", marginTop: "6px" } }, doubtful.map((item) => h("li", {}, `“${item.text.slice(0, 120)}${item.text.length > 120 ? "…" : ""}” ${LEVELS[item.level](item)}.`))));
 }
 
-const SOURCE_STATE = { changed: ["warn", "Edited since this answer"], newer_version: ["warn", "A newer version exists"], deleted: ["bad", "Deleted since this answer"], intact: ["good", "Unchanged"] };
+const SOURCE_STATE = { unsettled: ["warn", "Its evidence has since been retracted or deleted"], retracted: ["bad", "Retracted since this answer"], concern: ["warn", "Now under an expression of concern"], changed: ["warn", "Edited since this answer"], newer_version: ["warn", "A newer version exists"], deleted: ["bad", "Deleted since this answer"], intact: ["good", "Unchanged"] };
 
 function sources(evidence, verification) {
   const states = new Map((verification?.sources || []).map((item) => [item.label, item.state]));
@@ -80,6 +81,8 @@ function answerScreen(answer) {
   return [
     h("div", { class: "card pad", style: { marginBottom: "12px" } }, answerBody(answer)),
     answer.notice && notice("warn", "alert", answer.notice),
+    answer.evidence.some((item) => item.flag === "retracted") && notice("bad", "stop", "This answer uses a retracted paper", "It’s marked in the sources below. Don’t rely on it alone."),
+    answer.evidence.some((item) => item.flag === "unsettled") && notice("warn", "alert", "One of these findings needs a review", "Evidence behind it was retracted or deleted, so don’t treat it as settled."),
     groundingNotice(answer),
     h("div", { class: "actions" },
       canWrite() && usable.length > 0 && button("Save as finding", () => newFindingSheet({
@@ -126,7 +129,7 @@ async function run(question, body) {
     if (!body.isConnected) return;
     if (result.status === "no_evidence") {
       body.parentElement.querySelector(".subtitle")?.remove();
-      body.replaceChildren(empty("question", "Your workspace doesn’t cover this yet", "LABTRACE won’t guess. Add a paper or experiment about it, or try different words.", button("Try different words", () => go("#/ask"), "soft")));
+      body.replaceChildren(empty("question", "Your workspace doesn’t cover this yet", `LABTRACE won’t guess. Add a paper or ${aNoun()} about it, or try different words.`, button("Try different words", () => go("#/ask"), "soft")));
     } else {
       history.replaceState(null, "", `#/ask/${result.id}`);
       body.parentElement.querySelector(".subtitle").textContent = `Found in ${plural(result.evidence.length, "source")} in ${result.retrievalMs} ms`;

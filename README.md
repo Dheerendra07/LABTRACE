@@ -15,11 +15,15 @@ LABTRACE is built around those three problems.
 | What it does | How it works |
 |---|---|
 | **Warns you before you repeat a dead end** | While you describe a new experiment, it is compared with every past one. Similar attempts appear with their outcome and the lesson recorded. |
+| **Tells you when a paper is retracted** | Papers with a DOI are checked weekly at Crossref (which includes Retraction Watch data) and DataCite. A retraction or expression of concern flags every finding that rests on that paper, and answers that quote it. |
 | **Tells you when evidence moves** | Upload a new version of a paper and each finding that cites it is re-checked, sentence by sentence. Moved text is fine; changed or missing text flags the finding for review. |
 | **Shows its working** | Answers come only from your workspace. Each is saved with a receipt: a fingerprint of the question, the answer and the exact source text, which can be re-checked at any time. |
 | **Checks AI against its own citations** | If AI writing is enabled, every sentence is compared with the passage it cites. Uncited claims and numbers that aren't in the source are marked. |
 | **Surfaces disagreement** | Experiments or findings about the same thing with opposite conclusions are shown side by side. |
-| **Keeps an honest history** | The activity log is hash-chained, so an edited, removed or reordered entry is detected. |
+| **Keeps an honest history** | The activity log is hash-chained, so an edited, removed or reordered entry is detected. Edited experiments show what changed, including a prediction reworded after the result. |
+| **Lets work in and out** | Add papers by DOI, arXiv link, PDF, or a BibTeX/RIS export from Zotero, Mendeley or EndNote. Take a finding out as a cited report, or references as `.bib` or `.ris`. |
+
+It suits any field. Choose a kind of research (lab, computing, clinical, social, humanities, engineering or general) and the words and suggestions follow: a historian sees "leads" and "dead ends", a clinician "studies" and "as predicted". The data and rules are the same for everyone.
 
 It shows where claims come from. It does not certify that they are true.
 
@@ -30,6 +34,18 @@ Open the site, create an account, and you get a private workspace of your own. N
 There are no password-reset emails. Your recovery code is shown once when you sign up; keep it.
 
 ## Running it
+
+### On your own computer
+
+Needs only Node.js 22+. The database runs inside the app and keeps its files in `.labtrace-data`.
+
+```bash
+npm ci && npm run local
+```
+
+Open <http://localhost:4000>.
+
+### With your own database
 
 Needs Node.js 22+ and PostgreSQL 16 with pgvector.
 
@@ -48,6 +64,7 @@ Open <http://localhost:4000>. Database migrations run on start. To run everythin
 | `DATABASE_URL` | none | Required. Holds everything, including original files. |
 | `LABTRACE_OPEN_SIGNUP` | `true` | `false` makes the server invitation-only. |
 | `LABTRACE_WORKSPACE_STORAGE_MB` | `60` | Space for original files per workspace. |
+| `LABTRACE_PAPER_CHECKS` | `true` | `false` turns off DOI lookups and retraction checks. Nothing is then sent to Crossref or DataCite. |
 | `TRUST_PROXY_HOPS` | `0` | `1` behind Render or another single proxy. |
 | `MOSS_PROJECT_ID`, `MOSS_PROJECT_KEY` | none | Optional: AI-written answers and semantic search. Without them, answers quote your sources word for word. |
 
@@ -61,7 +78,7 @@ Open <http://localhost:4000>. Database migrations run on start. To run everythin
 npm run check && npm test
 ```
 
-Integration tests run when `DATABASE_URL` points at a disposable, migrated database. They create accounts through the real API, including attempts by one person to reach another's data.
+Tests need no setup: each group gets its own temporary database, and they run side by side. Add a word to run only matching groups, as in `npm test -- watched`. If `DATABASE_URL` is set, as in CI, they use that database instead, so it must be disposable and migrated. They create accounts through the real API, including attempts by one person to reach another's data.
 
 - [Architecture](docs/ARCHITECTURE.md): how evidence flows, and where each rule is enforced
 - [API](docs/API.md) · [Security](docs/SECURITY.md) · [Data model](docs/DATA-MODEL.md) · [Evaluation](docs/EVALUATION.md)

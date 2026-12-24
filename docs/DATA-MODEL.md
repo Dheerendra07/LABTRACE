@@ -1,6 +1,6 @@
 # Data model and tenancy rules
 
-The initial schema lives in `database/migrations/001_initial_schema.sql`.
+The schema is built by `database/migrations/`, in order, starting with `001_initial_schema.sql`.
 
 ## Core records
 - Workspace and membership: tenant boundary and role assignment.
@@ -10,6 +10,9 @@ The initial schema lives in `database/migrations/001_initial_schema.sql`.
 - Finding and finding evidence: claim status plus explicit supporting, contradicting or contextual passages.
 - Experiment: structured outcomes, including failed and inconclusive runs; synthetic demo data is explicitly labelled. Experiments participate in PostgreSQL full-text RAG.
 - Finding: a researcher-assessed statement with an explicit status and evidence links; findings also participate in PostgreSQL full-text RAG.
+- Paper details: DOI, authors, year, venue and current flag, on the document. One DOI per workspace.
+- Source notice: each retraction, concern, correction or new version a registry reported, with its own DOI and date.
+- Experiment revision: the previous values of every field an edit changed, who changed it and when.
 - Source file: the original upload, byte for byte, one per document version.
 - Answer: a saved question and answer with its evidence snapshot and receipt.
 - Audit event: hash-chained record of important user actions.

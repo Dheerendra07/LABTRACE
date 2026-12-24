@@ -19,6 +19,8 @@ const schema = z.object({
   LABTRACE_ALLOW_BOOTSTRAP_TOKEN: z.stringbool().default(false),
   /** Anyone can create an account and gets a private workspace of their own. */
   LABTRACE_OPEN_SIGNUP: z.stringbool().default(true),
+  /** Looks papers up by DOI at Crossref and DataCite, and re-checks them weekly for retractions. */
+  LABTRACE_PAPER_CHECKS: z.stringbool().default(true),
   /** Stored originals per workspace. Keep modest on a small database plan. */
   LABTRACE_WORKSPACE_STORAGE_MB: z.coerce.number().int().min(1).max(100_000).default(60)
 });

@@ -4,7 +4,7 @@ import { env } from "../config/env";
 import {
   addWorkspace, bootstrapFirstOwner, changePassword, completeLogin, createAccount, deleteAccount, findLogin, getPasswordHash,
   hasUsers, listSessions, listWorkspaces, recordFailedLogin, recoverAccount, removeMember, renameUser, renameWorkspace,
-  revokeSession, revokeSessionById, rotateRecoveryCode, switchWorkspace, type IssuedSession
+  RESEARCH_FIELDS, revokeSession, revokeSessionById, rotateRecoveryCode, setWorkspaceField, switchWorkspace, type IssuedSession
 } from "../db/auth-repository";
 import {
   acceptWorkspaceInvitation, createWorkspaceInvitation, joinWorkspace, listWorkspaceInvitations, listWorkspaceMembers,
@@ -175,9 +175,10 @@ authRouter.post("/workspaces/:workspaceId/open", requireSession, route(async (re
 }));
 
 authRouter.patch("/workspace", requireSession, requireOwnerRole, route(async (req, res) => {
-  const input = parse(z.object({ name: workspaceName }).strict(), req.body);
+  const input = parse(z.object({ name: workspaceName.optional(), field: z.enum(RESEARCH_FIELDS).optional() }).strict(), req.body);
   const person = personOf(res);
-  await renameWorkspace(person.workspaceId, person.userId, input.name);
+  if (input.name) await renameWorkspace(person.workspaceId, person.userId, input.name);
+  if (input.field) await setWorkspaceField(person.workspaceId, input.field);
   res.json({ status: "updated" });
 }));
 

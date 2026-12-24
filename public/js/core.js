@@ -24,6 +24,12 @@ const PATHS = {
   shield: "M12 3l7.500 2.800V11c0 4.800-3.100 8.200-7.500 10-4.400-1.800-7.500-5.200-7.500-10V5.800zM8.800 12l2.200 2.200 4.200-4.400", link: "M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1",
   trash: "M4.500 6.500h15M9.500 6.500V4.200h5v2.300M6.500 6.500l.8 13h9.400l.8-13M10.200 10.500v5.500M13.800 10.500v5.500", device: "M8 3h8a1.500 1.500 0 0 1 1.500 1.500v15A1.500 1.500 0 0 1 16 21H8a1.500 1.500 0 0 1-1.500-1.500v-15A1.500 1.500 0 0 1 8 3zM10.800 18h2.400",
   key: "M8 15.500a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11.800 11.500H21M17.500 11.500v3.500", bulb: "M9 17.500h6M10 20.500h4M12 3.500a6 6 0 0 0-3.600 10.800c.5.4.8 1 .8 1.700v1.500h5.600V16c0-.7.3-1.300.8-1.700A6 6 0 0 0 12 3.500z",
+  chip: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM10 10h4v4h-4zM9.500 6V3M14.500 6V3M9.500 21v-3M14.500 21v-3M6 9.500H3M6 14.500H3M21 9.500h-3M21 14.500h-3",
+  heart: "M12 20s-8-4.700-8-10.500A4.500 4.500 0 0 1 12 6.700a4.500 4.500 0 0 1 8 2.800C20 15.300 12 20 12 20zM6.500 12.200h3l1.500-2.700 2 5 1.300-2.300h3.200",
+  wrench: "M14.800 6.200a4.300 4.300 0 0 1 5.300-1l-2.900 2.900.9 2 2 .9 2.100-2.100a4.300 4.300 0 0 1-5.900 5L9 21a2.300 2.300 0 0 1-3.300-3.300l7.200-7.200a4.300 4.300 0 0 1 1.900-4.300z",
+  share: "M12 15V3.500M8 7.200l4-3.700 4 3.700M7.500 11H6a1.500 1.500 0 0 0-1.500 1.500V19A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1.500",
+  quote: "M9.500 7C6.800 8 5 10.200 5 13.200V17h5v-5H7.300c.1-1.600 1-2.700 2.700-3.500zM18.500 7c-2.700 1-4.500 3.200-4.500 6.200V17h5v-5h-2.700c.1-1.600 1-2.700 2.700-3.500z",
+  stop: "M8.300 3h7.400L21 8.300v7.400L15.700 21H8.300L3 15.700V8.300zM12 8v5M12 16.200h.01",
   split: "M12 20.500v-7M12 13.500L5.500 7M12 13.500L18.500 7M5.500 11.500V7H10M14 7h4.500v4.500", download: "M12 4v11.500M7.500 11l4.500 4.500 4.500-4.500M4.500 19.500h15", exit: "M14 4.500H6A1.500 1.500 0 0 0 4.500 6v12A1.500 1.500 0 0 0 6 19.500h8M10 12h10.500M17 8.500l3.500 3.500-3.500 3.500"
 };
 
@@ -164,6 +170,11 @@ export const STATUS = {
 };
 export const statusName = (value) => STATUS[value]?.[2] || value;
 export const badge = (value) => { const [tone, name, label] = STATUS[value] || ["idle", "minus", value]; return h("span", { class: `badge ${tone}` }, icon(name), label); };
+/** A solid tile, for the kinds of thing the app holds. Soft glyphs are for states. */
+export const tile = (name, kind) => h("span", { class: `glyph tile tile-${kind}` }, icon(name));
+/** What the paper registry reported about a source. */
+export const FLAGS = { retracted: ["bad", "stop", "Retracted"], concern: ["warn", "alert", "Expression of concern"], corrected: ["idle", "note", "Corrected"] };
+export const flagBadge = (flag, label) => { const [tone, name, text] = FLAGS[flag]; return h("span", { class: `badge ${tone}` }, icon(name), label || text); };
 export const glyph = (name, tone = "") => h("span", { class: `glyph ${tone}` }, icon(name));
 export const statusGlyph = (value) => { const [tone, name] = STATUS[value] || ["idle", "minus"]; return glyph(name, tone); };
 
@@ -187,16 +198,20 @@ export const textarea = (props = {}) => h("textarea", { class: "input", rows: 3,
 
 /** A segmented control; returns the node with a live `.value`. */
 export function segments(label, options, initial, onchange) {
+  const thumb = h("span", { class: "thumb", "aria-hidden": "true" });
   const node = h("div", { class: "segments", role: "radiogroup", "aria-label": label });
+  node.style.setProperty("--count", options.length);
   const set = (value, focus) => {
     node.value = value;
-    for (const child of node.children) {
+    node.style.setProperty("--at", Math.max(0, options.findIndex(([option]) => option === value)));
+    for (const child of node.querySelectorAll(".segment")) {
       const on = child.dataset.value === value;
       child.setAttribute("aria-checked", String(on));
       child.tabIndex = on ? 0 : -1;
       if (on && focus) child.focus();
     }
   };
+  node.append(thumb);
   for (const [value, text] of options) node.append(h("button", { class: "segment", type: "button", role: "radio", "data-value": value, onclick: () => { set(value); onchange?.(value); } }, text));
   node.addEventListener("keydown", (event) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -220,6 +235,39 @@ export function filters(options, initial, onchange) {
   return node;
 }
 
+/**
+ * Keeps what someone is typing on this device, so a closed sheet, a dropped
+ * connection or a phone that reloads the page never costs them their notes.
+ */
+const DRAFTS = "labtrace-draft:";
+export function draft(name, controls) {
+  const key = `${DRAFTS}${state.user?.id}:${state.user?.workspaceId}:${name}`;
+  const boxes = Object.entries(controls);
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch { /* unreadable or blocked storage */ }
+  const clear = () => { try { localStorage.removeItem(key); } catch { /* blocked storage */ } };
+  const initial = new Map(boxes.map(([id, box]) => [id, box.value]));
+  let timer; let finished = false;
+  const save = () => {
+    if (finished) return;
+    const values = Object.fromEntries(boxes.map(([id, box]) => [id, box.value]).filter(([id, value]) => value !== initial.get(id)));
+    if (!Object.keys(values).length) { clear(); return; }
+    try { localStorage.setItem(key, JSON.stringify(values)); } catch { /* full or blocked storage */ }
+  };
+  for (const [, box] of boxes) for (const name of ["input", "change"]) box.addEventListener(name, () => { clearTimeout(timer); timer = setTimeout(save, 250); });
+  // Only the form on screen: one closed earlier would bring back what has since been saved.
+  addEventListener("pagehide", () => { if (boxes[0][1].isConnected) save(); }, { once: true });
+  const node = h("p", { class: "draft-note", hidden: true }, "Picked up where you left off. ", h("button", { class: "link", type: "button", onclick: () => { for (const [id, box] of boxes) { box.value = initial.get(id); box.dispatchEvent(new Event("change")); } clearTimeout(timer); clear(); node.hidden = true; } }, "Start over"));
+  if (saved && typeof saved === "object") {
+    for (const [id, box] of boxes) if (typeof saved[id] === "string") { box.value = saved[id]; node.hidden = false; }
+    if (!node.hidden) setTimeout(() => boxes.forEach(([, box]) => { box.dispatchEvent(new Event("input", { bubbles: true })); box.dispatchEvent(new Event("change")); }), 0);
+  }
+  return { node, done: () => { finished = true; clearTimeout(timer); clear(); } };
+}
+export function forgetDrafts() {
+  try { for (const key of Object.keys(localStorage)) if (key.startsWith(DRAFTS)) localStorage.removeItem(key); } catch { /* blocked storage */ }
+}
+
 /** A form whose submit button reports errors in place. */
 export function form(fields, submitLabel, onsubmit) {
   const error = h("p", { class: "error", role: "alert" });
@@ -238,6 +286,12 @@ export function when(value) {
     if (Math.abs(amount) < (unit === "minute" ? 60 : unit === "hour" ? 24 : 7)) return relative.format(amount, unit);
   }
   return new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+/** "Rao et al., 2024" */
+export function byline({ authors = [], year }) {
+  const surname = (name) => name.trim().split(/\s+/).at(-1);
+  const who = !authors.length ? "" : authors.length === 1 ? surname(authors[0]) : authors.length === 2 ? `${surname(authors[0])} and ${surname(authors[1])}` : `${surname(authors[0])} et al.`;
+  return [who, year].filter(Boolean).join(", ");
 }
 export const megabytes = (bytes) => bytes < 100_000 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 export const plural = (count, word, many = `${word}s`) => `${count.toLocaleString()} ${count === 1 ? word : many}`;
