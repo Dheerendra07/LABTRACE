@@ -1,5 +1,11 @@
 export interface Comparable { id: string; terms: string[] }
 
+/** Word stems ("minut", "twenti") as someone actually wrote them. Stems that can't be placed are left out. */
+export function asWritten(stems: string[], ...texts: Array<string | null | undefined>): string[] {
+  const words = [...new Set(texts.join(" ").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].sort((a, b) => a.length - b.length);
+  return [...new Set(stems.flatMap((stem) => words.find((word) => word.startsWith(stem)) ?? (stem.endsWith("i") ? words.find((word) => word.startsWith(`${stem.slice(0, -1)}y`)) : undefined) ?? []))];
+}
+
 /**
  * Compares records by shared vocabulary, weighting rare words more. Blends
  * cosine (overall similarity) with containment (a short plan fully inside a

@@ -6,7 +6,7 @@
     const choice = read();
     const theme = choice === "auto" ? (dark.matches ? "dark" : "light") : choice;
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#08090d" : "#f0f2f7");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0e100f" : "#f3f4f1");
   };
   dark.addEventListener("change", apply);
   window.labtraceTheme = { get: read, set: (value) => { try { localStorage.setItem("labtrace-theme", value); } catch { /* private mode */ } apply(); } };

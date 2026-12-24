@@ -46,7 +46,7 @@ jobs:
         run: npm run benchmark:postgres-rag
       - run: npm test
       - name: Check browser JavaScript syntax
-        run: for file in public/app.js public/js/*.js; do node --check "$file"; done
+        run: for file in public/app.js public/sw.js public/js/*.js; do node --check "$file"; done
       - name: Verify dependency audit
         run: npm audit
 

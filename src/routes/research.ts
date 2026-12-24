@@ -1,7 +1,8 @@
-import { Router, type NextFunction, type Request, type Response } from "express";
-import multer from "multer";
+import { once } from "node:events";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
+import { readBackup, readBackupFile, restoreOriginal } from "../db/backup-repository";
 import { createExperiment, deleteExperiment, findPriorAttempts, getExperiment, listExperiments, updateExperiment } from "../db/experiment-repository";
 import { searchEvidence } from "../db/evidence-store";
 import {
@@ -11,11 +12,12 @@ import { deleteDocument, getDocument, getOriginal, listDocuments, renameDocument
 import { acknowledgeFlag, addReference, applyRegistry, identifySource, importReferences, listReferences } from "../db/paper-repository";
 import { checkDatabase, databaseConfigured, withTransaction } from "../db/pool";
 import {
-  createEntity, createRelation, deleteAnswer, deleteEntity, exportWorkspace, getAnswer, getMap, getOverview, listActivity, listAnswers, saveAnswer, verifyActivity
+  createEntity, createRelation, deleteAnswer, deleteEntity, getAnswer, getMap, getOverview, listActivity, listAnswers, saveAnswer, verifyActivity
 } from "../db/workspace-repository";
 import { AppError, parse, route, uuidParam } from "../lib/http";
+import { receiveFile } from "../lib/upload";
 import { principalOf, requireResearcherRole, requireSession, scopeOf } from "../middleware/auth";
-import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
+import { inferenceRateLimiter, researchRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
 import { buildCitationReferences, checkGrounding, extractKnownCitations, extractPoints, snippetOf, unknownCitationLabels } from "../research/evidence";
 import { parseReferences, toBibtex, toRis, type Reference } from "../research/references";
 import { findingReport } from "../research/report";
@@ -37,7 +39,7 @@ researchRouter.get("/status", route(async (_req, res) => {
 }));
 
 // Everything below belongs to one workspace and needs a signed-in member of it.
-researchRouter.use(requireSession);
+researchRouter.use(requireSession, researchRateLimiter);
 const canWrite = requireResearcherRole;
 
 researchRouter.get("/overview", route(async (_req, res) => { res.json(await getOverview(scopeOf(res).workspaceId)); }));
@@ -53,15 +55,7 @@ researchRouter.get("/search", route(async (req, res) => {
 
 // Library ---------------------------------------------------------------------
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PDF_MB * 1024 * 1024, files: 1, fields: 5, fieldSize: 2_000 } }).single("file");
-
-function receivePdf(req: Request, res: Response, next: NextFunction): void {
-  upload(req, res, (error: unknown) => {
-    if (!error) return next();
-    const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
-    next(tooLarge ? new AppError(413, "PDF_TOO_LARGE", `PDFs can be up to ${MAX_PDF_MB} MB.`) : new AppError(400, "INVALID_UPLOAD", "Upload one PDF in the “file” field."));
-  });
-}
+const receivePdf = receiveFile(MAX_PDF_MB, "PDF_TOO_LARGE", "PDFs");
 
 async function storeSource(res: Response, source: PreparedSource, input: { fileName: string; documentType: DocumentType; documentId?: string }, work: RegistryWork | null = null): Promise<void> {
   const scope = scopeOf(res);
@@ -168,9 +162,17 @@ researchRouter.get("/originals/:versionId", route(async (req, res) => {
   res.end(original.content);
 }));
 
+/** Restoring a backup sends its originals one at a time, after the records. */
+researchRouter.post("/originals/:versionId", canWrite, receivePdf, route(async (req, res) => {
+  if (!req.file) throw new AppError(400, "FILE_REQUIRED", "Choose the original file.");
+  await restoreOriginal(scopeOf(res), uuidParam(req, "versionId", "That source"), req.file.buffer);
+  res.status(201).json({ status: "restored" });
+}));
+
 // Experiments -------------------------------------------------------------------
 
 const experimentSchema = z.object({
+  id: uuid.optional(),
   title: text(240).min(3, "Give the experiment a title."),
   hypothesis: text(5_000).nullish(),
   methodSummary: text(10_000).nullish(),
@@ -204,8 +206,8 @@ researchRouter.post("/experiments/preflight", route(async (req, res) => {
 researchRouter.get("/experiments/:id", route(async (req, res) => { res.json(await getExperiment(scopeOf(res).workspaceId, uuidParam(req, "id", "That experiment"))); }));
 
 researchRouter.patch("/experiments/:id", canWrite, route(async (req, res) => {
-  await updateExperiment(scopeOf(res), uuidParam(req, "id", "That experiment"), parse(experimentSchema.partial(), req.body));
-  res.json({ status: "updated" });
+  const { revision, ...input } = parse(experimentSchema.omit({ id: true }).partial().extend({ revision: z.number().int().positive().optional() }), req.body);
+  res.json({ status: "updated", ...await updateExperiment(scopeOf(res), uuidParam(req, "id", "That experiment"), input, revision) });
 }));
 
 researchRouter.delete("/experiments/:id", canWrite, route(async (req, res) => {
@@ -223,7 +225,7 @@ researchRouter.get("/findings", route(async (_req, res) => { res.json({ findings
 
 researchRouter.post("/findings", canWrite, route(async (req, res) => {
   const input = parse(z.object({
-    statement, status: findingStatus, evidence: evidenceLinks.min(1, "Link at least one piece of evidence."),
+    id: uuid.optional(), statement, status: findingStatus, evidence: evidenceLinks.min(1, "Link at least one piece of evidence."),
     sourceKind: z.enum(["paper", "experiment", "researcher_note", "system_synthesis"]).default("researcher_note")
   }).strict(), req.body);
   res.status(201).json({ finding: await createFinding(scopeOf(res), input) });
@@ -239,7 +241,7 @@ researchRouter.get("/findings/:id/report", route(async (req, res) => {
 }));
 
 researchRouter.post("/findings/:id/review", canWrite, route(async (req, res) => {
-  const input = parse(z.object({ status: findingStatus.optional(), statement: statement.optional(), reason: text(1_000).optional() }).strict(), req.body);
+  const input = parse(z.object({ status: findingStatus.optional(), statement: statement.optional(), reason: text(1_000).optional(), revision: z.number().int().positive().optional(), readAt: z.string().datetime().optional() }).strict(), req.body);
   await reviewFinding(scopeOf(res), uuidParam(req, "id", "That finding"), input);
   res.json({ status: "reviewed" });
 }));
@@ -303,9 +305,30 @@ researchRouter.get("/activity/verify", route(async (_req, res) => { res.json(awa
 
 researchRouter.get("/export", uploadRateLimiter, route(async (_req, res) => {
   if (principalOf(res).role === "viewer") throw new AppError(403, "INSUFFICIENT_ROLE", "Your role in this workspace is view-only.");
-  const data = await exportWorkspace(scopeOf(res));
+  const scope = scopeOf(res);
+  const { head, tables, files } = await readBackup(scope);
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="labtrace-export-${new Date().toISOString().slice(0, 10)}.json"`);
-  res.json(data);
+  // Written piece by piece and only as fast as it is received, to keep memory small.
+  const write = async (part: string) => { if (res.destroyed) return; if (!res.write(part)) await Promise.race([once(res, "drain"), once(res, "close")]); };
+  try {
+    await write(`${JSON.stringify(head).slice(0, -1)}`);
+    for (const { key, json } of tables) await write(`,\n"${key}":${json}`);
+    await write(`,\n"files":[`);
+    let first = true;
+    for (const version of files) {
+      if (res.destroyed) return;
+      const base64 = await readBackupFile(scope.workspaceId, version);
+      if (base64 === null) continue;
+      await write(`${first ? "" : ","}\n${JSON.stringify({ version, base64 })}`);
+      first = false;
+    }
+    res.end("]}\n");
+  } catch (error) {
+    // Cut the download off, so half a backup can't pass for a whole one.
+    if (!res.headersSent) throw error;
+    res.destroy();
+  }
 }));
 
 // Asking ----------------------------------------------------------------------------------

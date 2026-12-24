@@ -5,10 +5,12 @@ export const canWrite = () => state.user && state.user.role !== "viewer";
 const SVG = "http://www.w3.org/2000/svg";
 const PATHS = {
   home: "M3.5 10.8 12 3.8l8.5 7v8.4a1.3 1.3 0 0 1-1.3 1.3h-4.4v-6H9.2v6H4.8a1.3 1.3 0 0 1-1.3-1.3z",
-  ask: "M12 3.5c5 0 9 3.3 9 7.6s-4 7.6-9 7.6c-1 0-2-.1-2.900-.4L4.500 20.500l1-3.900C3.900 15.200 3 13.300 3 11.100c0-4.300 4-7.600 9-7.600zM8.300 11.200h.01M12 11.200h.01M15.700 11.200h.01",
+  ask: "M12 3.8c5 0 8.900 3.200 8.900 7.400s-3.900 7.400-8.900 7.400c-1 0-2-.1-2.900-.4l-4.500 2.200.9-3.900c-1.500-1.300-2.400-3.200-2.400-5.300 0-4.200 3.900-7.400 8.900-7.400zM8.200 9.800h7.600M8.200 13h4.600",
   library: "M5 4v16M9.500 4v16M13.500 4.800l4.800 15",
   flask: "M9.500 3.500h5M10.500 3.500v6L5 18.400a1.500 1.500 0 0 0 1.300 2.100h11.400a1.500 1.500 0 0 0 1.300-2.100L13.500 9.500v-6M7.800 14.500h8.400",
-  finding: "M12 3l2.400 1.900 3-.2.800 2.900 2.500 1.700-1.100 2.800 1.100 2.800-2.500 1.700-.800 2.900-3-.2L12 21l-2.400-1.700-3 .2-.8-2.900-2.500-1.700 1.100-2.800-1.100-2.800 2.500-1.700.8-2.900 3 .2zM8.700 12.200l2.300 2.300 4.300-4.700",
+  // One claim, and the threads it hangs on.
+  finding: "M12 3.300a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400zM12 9.700v11M9.700 8.800C8.900 13.600 6.900 16.300 4.200 20.700M14.300 8.800c.8 4.800 2.800 7.500 5.500 11.900",
+  eye: "M2.800 12C5 7.900 8.300 5.800 12 5.800s7 2.100 9.200 6.200c-2.200 4.100-5.500 6.200-9.200 6.200S5 16.100 2.800 12zM12 14.800a2.800 2.800 0 1 0 0-5.600 2.800 2.800 0 0 0 0 5.600z",
   map: "M6.500 8.700a2.700 2.700 0 1 0 0-5.400 2.700 2.700 0 0 0 0 5.400zM17.800 12.500a2.700 2.700 0 1 0 0-5.400 2.700 2.700 0 0 0 0 5.400zM9 20.700a2.700 2.700 0 1 0 0-5.400 2.700 2.700 0 0 0 0 5.400zM9.200 6.700l6 2.100M7 8.600l1.500 6.700M11 16.100l5-4.300",
   activity: "M12 7.200v5l3.300 2M20.500 12a8.500 8.500 0 1 1-2.700-6.200M20.700 3.500v3.700H17",
   people: "M9 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.800 19.500c.3-3.400 2.800-5.300 6.200-5.300s5.900 1.900 6.200 5.300M15.800 4.900a3.300 3.300 0 0 1 0 6.200M17.700 14.500c2.100.6 3.300 2.300 3.500 5",
@@ -68,7 +70,20 @@ const cookie = (name) => document.cookie.split("; ").find((part) => part.startsW
 let onSignedOut = () => {};
 export const whenSignedOut = (handler) => { onSignedOut = handler; };
 
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A new record's id. Sending the same one twice makes one record, so a lost reply is safe to repeat. */
+export const newId = () => crypto.randomUUID?.();
+
+/** Retries what is safe to repeat: reading, and new records that carry their own id. */
 export async function request(method, path, body) {
+  const repeatable = method === "GET" || Boolean(body?.id);
+  for (const wait of repeatable ? [700, 2200, 0] : [0]) {
+    try { return await send(method, path, body); }
+    catch (error) { if (!wait || !error.lost || navigator.onLine === false) throw error; await pause(wait); }
+  }
+}
+
+async function send(method, path, body) {
   const form = body instanceof FormData;
   let response;
   try {
@@ -77,11 +92,13 @@ export async function request(method, path, body) {
       headers: { ...(method === "GET" ? {} : { "X-Labtrace-CSRF": decodeURIComponent(cookie("labtrace_csrf")) }), ...(body && !form ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: form ? body : JSON.stringify(body) } : {})
     });
-  } catch { throw new ApiError(0, { message: "You appear to be offline. Check your connection and try again." }); }
+  } catch { throw Object.assign(new ApiError(0, { message: navigator.onLine === false ? "You’re offline. Your text is safe here; try again once you’re connected." : "LABTRACE couldn’t be reached. Check your connection and try again." }), { lost: true }); }
   if (response.ok) return response;
   const payload = await response.json().catch(() => null);
   if (response.status === 401 && state.user && ["SESSION_EXPIRED", "AUTHENTICATION_REQUIRED"].includes(payload?.error?.code)) onSignedOut();
-  throw new ApiError(response.status, payload?.error || (response.status >= 502 ? { message: "The server is starting up. Try again in a few seconds." } : null));
+  // Without a body of ours, the answer came from the hosting in front of a sleeping server.
+  const asleep = response.status >= 502 && !payload?.error;
+  throw Object.assign(new ApiError(response.status, payload?.error || (asleep ? { message: "The server is starting up. Try again in a few seconds." } : null)), { lost: asleep });
 }
 const json = (method) => async (path, body) => (await request(method, path, body)).json();
 export const api = { get: json("GET"), post: json("POST"), patch: json("PATCH"), del: json("DELETE") };
@@ -89,16 +106,33 @@ export const api = { get: json("GET"), post: json("POST"), patch: json("PATCH"),
 // Feedback -------------------------------------------------------------------
 
 let toastTimer;
-export function toast(message, bad = false) {
+export function toast(message, bad = false, action = null) {
   document.querySelector(".toast")?.remove();
-  const node = h("div", { class: `toast${bad ? " bad" : ""}`, role: bad ? "alert" : "status" }, message);
+  const node = h("div", { class: `toast${bad ? " bad" : ""}`, role: bad ? "alert" : "status" }, message, action && h("button", { class: "link", type: "button", onclick: action.run }, action.label));
   // An open sheet sits in the browser's top layer; the toast has to live inside it to be visible.
   const sheets = document.querySelectorAll("dialog[open]:not(.closing)");
   if ("showPopover" in node) { node.setAttribute("popover", "manual"); document.body.append(node); node.showPopover(); }
   else (sheets[sheets.length - 1] || document.body).append(node);
   requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add("show")));
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.classList.remove("show"); setTimeout(() => node.remove(), 450); }, bad ? 5200 : 2800);
+  toastTimer = setTimeout(() => { node.classList.remove("show"); setTimeout(() => node.remove(), 450); }, action ? 12_000 : bad ? 5200 : 2800);
+}
+
+/**
+ * Saves on top of the state someone actually saw. If a colleague saved in the
+ * meantime, the form stays open and says so; pressing Save again is a choice.
+ */
+export function basedOn(record, href, afterwards) {
+  let { revision } = record;
+  return async (save) => {
+    try { return await save(revision); }
+    catch (error) {
+      if (error.code !== "EDIT_CONFLICT") throw error;
+      revision = error.details.revision;
+      error.extra = [h("a", { class: "link", href, target: "_blank", rel: "noopener" }, "See their version"), afterwards];
+      throw error;
+    }
+  };
 }
 
 /** Runs work from a button: shows progress, blocks double taps, reports failure. */
@@ -170,7 +204,7 @@ export const STATUS = {
 };
 export const statusName = (value) => STATUS[value]?.[2] || value;
 export const badge = (value) => { const [tone, name, label] = STATUS[value] || ["idle", "minus", value]; return h("span", { class: `badge ${tone}` }, icon(name), label); };
-/** A solid tile, for the kinds of thing the app holds. Soft glyphs are for states. */
+/** An icon in the colour of its kind: paper, experiment, finding or note. */
 export const tile = (name, kind) => h("span", { class: `glyph tile tile-${kind}` }, icon(name));
 /** What the paper registry reported about a source. */
 export const FLAGS = { retracted: ["bad", "stop", "Retracted"], concern: ["warn", "alert", "Expression of concern"], corrected: ["idle", "note", "Corrected"] };
@@ -187,7 +221,7 @@ const chevronIcon = () => { const node = icon("chevron"); node.setAttribute("cla
 export const card = (...children) => h("div", { class: "card" }, children);
 export const group = (title, ...children) => h("section", { class: "group" }, title && h("div", { class: "group-head" }, h("h2", {}, title)), children);
 export const notice = (tone, name, title, ...rest) => h("div", { class: `notice ${tone}` }, h("span", { class: tone }, icon(name)), h("div", {}, title && h("strong", {}, title), rest));
-export const empty = (name, title, message, ...actions) => h("div", { class: "empty" }, glyph(name), h("h2", {}, title), h("p", {}, message), actions);
+export const empty = (name, title, message, ...actions) => h("div", { class: "empty" }, typeof name === "string" ? glyph(name) : name, h("h2", {}, title), h("p", {}, message), actions);
 export const button = (label, onclick, kind = "", name) => h("button", { class: `button ${kind}`, type: "button", onclick: (event) => onclick(event.currentTarget) }, name && icon(name), label);
 
 export function field(label, control, hint) {
@@ -272,7 +306,9 @@ export function forgetDrafts() {
 export function form(fields, submitLabel, onsubmit) {
   const error = h("p", { class: "error", role: "alert" });
   const submit = h("button", { class: "button wide", type: "submit" }, submitLabel);
-  return h("form", { novalidate: true, onsubmit: (event) => { event.preventDefault(); error.textContent = ""; void busy(submit, onsubmit, (problem) => { error.textContent = problem.message; }); } }, fields, error, submit);
+  // Something that is already here is worth opening, not just refusing.
+  const more = (problem) => problem.extra ?? (problem.code === "DUPLICATE_SOURCE" && problem.details?.documentId ? h("a", { class: "link", href: `#/library/${problem.details.documentId}` }, "Open it") : null);
+  return h("form", { novalidate: true, onsubmit: (event) => { event.preventDefault(); error.textContent = ""; void busy(submit, onsubmit, (problem) => { error.replaceChildren(problem.message, ...[more(problem)].flat().filter(Boolean).flatMap((item) => [" ", item])); error.scrollIntoView({ block: "nearest" }); }); } }, fields, error, submit);
 }
 
 // Formatting -----------------------------------------------------------------
@@ -285,7 +321,8 @@ export function when(value) {
     const amount = Math.round(seconds / size);
     if (Math.abs(amount) < (unit === "minute" ? 60 : unit === "hour" ? 24 : 7)) return relative.format(amount, unit);
   }
-  return new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const date = new Date(value);
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
 /** "Rao et al., 2024" */
 export function byline({ authors = [], year }) {

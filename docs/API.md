@@ -16,7 +16,11 @@ Sign-in sets an HttpOnly `labtrace_session` cookie and a readable `labtrace_csrf
 | `POST /password`, `POST /recovery-code`, `POST /account/delete` | Need `currentPassword` |
 | `GET /sessions`, `DELETE /sessions/:id` | Signed-in devices |
 | `POST /workspaces`, `POST /workspaces/:id/open`, `PATCH /workspace` | Create, switch; `PATCH` takes `{ name?, field? }` (owner) |
+| `POST /workspaces/example` | Opens a small invented project, making it on first use |
+| `POST /workspaces/restore` | Multipart `file`: an export without its `files` list, up to 50 MB. Makes a new workspace and returns `originals`, from old version ids to new ones. |
+| `POST /workspace/delete` | `{ currentPassword }` (owner). Erases the open workspace. The example needs no password. |
 | `GET /members`, `PATCH /members/:id/role`, `DELETE /members/:id` | People |
+| `POST /members/:id/make-owner` | `{ currentPassword }` (owner). Hands the workspace over; the previous owner becomes an admin. |
 | `GET`, `POST /invitations`, `POST /invitations/:id/revoke` | Links last 72 hours and work once |
 | `POST /invitations/preview`, `/accept`, `/join` | New account, or existing account with the invited email |
 | `POST /bootstrap` | Operator only: claims the default workspace with `LABTRACE_ADMIN_TOKEN` while no accounts exist |
@@ -26,7 +30,7 @@ Sign-in sets an HttpOnly `labtrace_session` cookie and a readable `labtrace_csrf
 | Method and path | Purpose |
 |---|---|
 | `GET /status` | Public. Which services are configured. |
-| `GET /overview` | Counts, items needing attention, recent activity |
+| `GET /overview` | Counts, items needing attention, `unfinished` records, recent activity |
 | `GET /search?q=` | Search as you type |
 | `POST /ask` | `{ question, topK? }`. JSON for quoted answers; Server-Sent Events (`meta`, `delta`, `complete`, `error`) for AI ones. |
 | `GET /answers`, `GET`, `DELETE /answers/:id` | Reading one re-checks its receipt and sources |
@@ -39,18 +43,34 @@ Sign-in sets an HttpOnly `labtrace_session` cookie and a readable `labtrace_csrf
 | `POST /documents/:id/acknowledge` | Keeps a flagged paper and takes it off Home |
 | `GET /bibliography?format=bib\|ris&finding=` | References as a file, for everything or one finding |
 | `GET /originals/:versionId` | The exact file that was uploaded |
-| `GET`, `POST /experiments`, `GET`, `PATCH`, `DELETE /experiments/:id` | `parentExperimentId` marks a repeat; one record includes its `revisions` |
+| `POST /originals/:versionId` | Multipart `file`. Puts an original back after a restore; only the exact same file is accepted. |
+| `GET`, `POST /experiments`, `GET`, `PATCH`, `DELETE /experiments/:id` | `parentExperimentId` marks a repeat; one record includes its `revisions`. `POST` accepts an `id`, `PATCH` a `revision`. |
 | `POST /experiments/preflight` | `{ title, hypothesis }`. Earlier similar attempts and a verdict. |
-| `GET`, `POST /findings`, `GET`, `DELETE /findings/:id` | Evidence is `[{ sourceId, role }]`, a passage or experiment |
+| `GET`, `POST /findings`, `GET`, `DELETE /findings/:id` | Evidence is `[{ sourceId, role }]`, a passage or experiment. `POST` accepts an `id`. |
 | `GET /findings/:id/report` | The finding, its evidence and references as Markdown |
-| `POST /findings/:id/review`, `POST /findings/:id/evidence`, `DELETE /findings/:id/evidence/:sourceId` | |
+| `POST /findings/:id/review` | `{ statement, status, reason?, revision?, readAt? }` |
+| `POST /findings/:id/evidence`, `DELETE /findings/:id/evidence/:sourceId` | |
 | `GET /conflicts`, `POST /conflicts/dismiss` | |
 | `GET /graph`, `POST /entities`, `DELETE /entities/:id`, `POST /relationships` | The map |
-| `GET /activity`, `GET /activity/verify`, `GET /export` | |
+| `GET /activity`, `GET /activity/verify` | |
+| `GET /export` | A full backup as JSON, with original files in `files` as base64 |
 
 PDFs: up to 15 MB and 200 pages, with selectable text. Scans are not supported.
 
 `GET /health` reports that the process is up; `GET /health/ready` that the database is reachable.
+
+## Saving safely
+
+- **Repeating a create:** send your own UUID as `id` when creating an experiment or finding. Sending the same one again returns the first record instead of making a second, so a lost reply is safe to retry.
+- **Two people editing:** send back the `revision` you read. If someone saved in between, nothing is written and you get `409 EDIT_CONFLICT` with `details: { revision, by, at }`.
+- **Reviews:** send the `readAt` that came with the finding. Evidence that changed after that moment still asks for a review.
+- `503 TRY_AGAIN` means two saves collided in the database. Nothing was written; send it again.
+
+## Changed in 1.2
+
+The export is now `labtrace-export-v2`: one list per kind of record, plus original files. Exports from 1.1 can be read but not restored.
+
+Added: `id`, `revision` and `readAt` as above, restoring an export, the example workspace, workspace deletion, handing over ownership, and `unfinished` in the overview. `GET /experiments` returns up to 5,000 short records with the first 200 characters of `learnings`; open one for the rest. `GET /findings` also returns up to 5,000. An empty `PATCH` to an experiment is now `400`.
 
 ## Changed in 1.1
 

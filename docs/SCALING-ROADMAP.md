@@ -2,9 +2,9 @@
 
 A green Render liveness check only proves that the Node process is responding. It does not prove authentication, database migrations, Moss inference or document ingestion work.
 
-## Status at version 1.0
+## Status at version 1.2
 
-Done: open accounts with separate workspaces, recovery and deletion, originals kept in the database, migrations on start, operation without Moss, evidence drift, receipts, tamper-evident history and integration tests for workspace separation.
+Done: open accounts with separate workspaces, recovery and deletion, originals kept in the database, migrations on start, operation without Moss, evidence drift, receipts, tamper-evident history, retraction checks, safe concurrent edits, shared rate limits and integration tests for workspace separation.
 
 Before relying on a deployment:
 
@@ -21,7 +21,7 @@ Pass explicit workspace context through every service/repository method; add cro
 
 ## Phase 2 — Team scale
 
-Move process-local rate limits to Redis; add transactional outbox + durable queue; separate API, extraction, indexing and inference workers; dead-letter handling/retry budgets/per-tenant concurrency; provider gateway with timeouts/budgets/retrieval-only fallback; OpenTelemetry and dashboards; HA PostgreSQL + pooler; keyset pagination; load-test metadata, ingestion and inference separately.
+Add transactional outbox + durable queue; separate API, extraction, indexing and inference workers; dead-letter handling/retry budgets/per-tenant concurrency; provider gateway with timeouts/budgets/retrieval-only fallback; OpenTelemetry and dashboards; HA PostgreSQL + pooler; keyset pagination; load-test metadata, ingestion and inference separately.
 
 **Release gate:** measured throughput/latency, no tenant leakage, queue recovery, provider outage and DB failover rehearsals.
 

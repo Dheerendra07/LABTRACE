@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { notFound, AppError } from "../lib/http";
-import { createSimilarity } from "../research/similarity";
-import { database, recordActivity, withTransaction, type Scope } from "./pool";
+import { asWritten, createSimilarity } from "../research/similarity";
+import { checkRevision, claimedBefore, database, recordActivity, withTransaction, type Scope } from "./pool";
 
 export type Outcome = "succeeded" | "failed" | "inconclusive" | "not_run";
 
 export interface ExperimentInput {
+  /** Chosen by the app, so sending the same new record twice makes one. */
+  id?: string;
   title: string;
   hypothesis?: string | null;
   methodSummary?: string | null;
@@ -19,7 +21,7 @@ export interface ExperimentInput {
 }
 
 const COLUMNS = `e.id, e.title, e.hypothesis, e.method_summary AS "methodSummary", e.learnings, e.outcome_status AS "outcomeStatus",
-  e.metrics, e.environment, e.tags, e.parent_experiment_id AS "parentExperimentId", e.is_synthetic AS "isSynthetic",
+  e.metrics, e.environment, e.tags, e.parent_experiment_id AS "parentExperimentId", e.is_synthetic AS "isSynthetic", e.revision,
   e.created_at AS "createdAt", e.updated_at AS "updatedAt", u.display_name AS "createdBy"`;
 
 /** What an experiment says, as opposed to how it is filed. */
@@ -41,18 +43,19 @@ export async function createExperiment(scope: Scope, input: ExperimentInput): Pr
   return withTransaction(async (client) => {
     await checkParent(client, scope, input.parentExperimentId);
     const result = await client.query<{ id: string }>(
-      `INSERT INTO experiments (workspace_id, title, hypothesis, method_summary, learnings, outcome_status, metrics, environment, tags, parent_experiment_id, is_synthetic, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12) RETURNING id`,
+      `INSERT INTO experiments (workspace_id, title, hypothesis, method_summary, learnings, outcome_status, metrics, environment, tags, parent_experiment_id, is_synthetic, created_by, id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,coalesce($13, gen_random_uuid())) ON CONFLICT DO NOTHING RETURNING id`,
       [scope.workspaceId, input.title, input.hypothesis || null, input.methodSummary || null, input.learnings || null, input.outcomeStatus,
         JSON.stringify(input.metrics ?? {}), JSON.stringify(input.environment ?? {}), input.tags ?? [], input.parentExperimentId ?? null,
-        input.isSynthetic ?? false, scope.userId]);
-    const id = result.rows[0]!.id;
+        input.isSynthetic ?? false, scope.userId, input.id ?? null]);
+    if (!result.rows[0]) return claimedBefore(client, scope, "experiments", input.id!);
+    const { id } = result.rows[0];
     await recordActivity(client, scope, "experiment.created", "experiment", id, { title: input.title, outcomeStatus: input.outcomeStatus });
     return { id };
   });
 }
 
-export async function updateExperiment(scope: Scope, id: string, input: Partial<ExperimentInput>): Promise<void> {
+export async function updateExperiment(scope: Scope, id: string, input: Partial<ExperimentInput>, basedOn?: number): Promise<{ revision: number }> {
   const fields: Array<[string, unknown]> = [];
   if (input.title !== undefined) fields.push(["title", input.title]);
   if (input.hypothesis !== undefined) fields.push(["hypothesis", input.hypothesis || null]);
@@ -63,11 +66,13 @@ export async function updateExperiment(scope: Scope, id: string, input: Partial<
   if (input.environment !== undefined) fields.push(["environment", JSON.stringify(input.environment)]);
   if (input.tags !== undefined) fields.push(["tags", input.tags]);
   if (input.parentExperimentId !== undefined) fields.push(["parent_experiment_id", input.parentExperimentId]);
-  if (!fields.length) return;
-  await withTransaction(async (client) => {
+  if (!fields.length) throw new AppError(400, "VALIDATION_ERROR", "Nothing to change.");
+  return withTransaction(async (client) => {
     await checkParent(client, scope, input.parentExperimentId, id);
-    const before = await client.query<Record<string, unknown> & { title: string; outcome_status: string }>(`SELECT ${RECORD}, tags, parent_experiment_id FROM experiments WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, [id, scope.workspaceId]);
+    const before = await client.query<Record<string, unknown> & { title: string; outcome_status: string; revision: number }>(`SELECT ${RECORD}, tags, parent_experiment_id, revision FROM experiments WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, [id, scope.workspaceId]);
     if (!before.rows[0]) throw notFound("That experiment");
+    const { revision } = before.rows[0];
+    await checkRevision(client, scope, id, revision, basedOn);
     await client.query(
       `UPDATE experiments SET ${fields.map(([column], index) => `${column} = $${index + 3}`).join(", ")} WHERE id = $1 AND workspace_id = $2`,
       [id, scope.workspaceId, ...fields.map(([, value]) => value)]);
@@ -77,12 +82,14 @@ export async function updateExperiment(scope: Scope, id: string, input: Partial<
     // lineage are organisation, not results: they must not trigger evidence reviews.
     const changed = RECORD.split(", ").filter(differs);
     if (changed.length) {
-      const { tags: _tags, parent_experiment_id: _parent, ...record } = before.rows[0];
+      const { tags: _tags, parent_experiment_id: _parent, revision: _revision, ...record } = before.rows[0];
       await client.query("INSERT INTO experiment_revisions (workspace_id, experiment_id, before, changed, changed_by) VALUES ($1,$2,$3::jsonb,$4,$5)", [scope.workspaceId, id, JSON.stringify(record), changed, scope.userId]);
       await client.query("UPDATE experiments SET updated_at = now() WHERE id = $1", [id]);
-    } else if (!differs("tags") && !differs("parent_experiment_id")) return;
+    } else if (!differs("tags") && !differs("parent_experiment_id")) return { revision };
+    await client.query("UPDATE experiments SET revision = revision + 1 WHERE id = $1", [id]);
     const outcome = input.outcomeStatus && input.outcomeStatus !== before.rows[0].outcome_status ? { from: before.rows[0].outcome_status, to: input.outcomeStatus } : {};
     await recordActivity(client, scope, "experiment.updated", "experiment", id, { title: input.title ?? before.rows[0].title, changed: changed.length ? changed : ["organisation"], ...outcome });
+    return { revision: revision + 1 };
   });
 }
 
@@ -95,10 +102,13 @@ export async function deleteExperiment(scope: Scope, id: string): Promise<void> 
   });
 }
 
+/** Only what a list shows; the full record is fetched when it is opened. */
 export async function listExperiments(workspaceId: string): Promise<unknown[]> {
   const result = await database().query(
-    `SELECT ${COLUMNS}, (SELECT count(*)::int FROM experiments r WHERE r.parent_experiment_id = e.id) AS repeats
-     FROM experiments e LEFT JOIN users u ON u.id = e.created_by WHERE e.workspace_id = $1 ORDER BY e.created_at DESC LIMIT 500`, [workspaceId]);
+    `SELECT e.id, e.title, e.outcome_status AS "outcomeStatus", left(e.learnings, 200) AS learnings, e.tags, e.is_synthetic AS "isSynthetic", e.created_at AS "createdAt",
+            coalesce(r.repeats, 0) AS repeats
+     FROM experiments e LEFT JOIN (SELECT parent_experiment_id, count(*)::int AS repeats FROM experiments WHERE workspace_id = $1 GROUP BY 1) r ON r.parent_experiment_id = e.id
+     WHERE e.workspace_id = $1 ORDER BY e.created_at DESC, e.title LIMIT 5000`, [workspaceId]);
   return result.rows;
 }
 
@@ -143,10 +153,11 @@ export async function findPriorAttempts(workspaceId: string, draft: { title: str
   ]);
   const compare = createSimilarity(past.rows);
   const attempts = past.rows
-    .map(({ terms, ...row }) => { const { score, shared } = compare(draftTerms.rows[0]!.terms, terms); return { ...row, similarity: score, shared: shared.slice(0, 6) }; })
+    .map(({ terms, ...row }) => { const { score, shared } = compare(draftTerms.rows[0]!.terms, terms); return { ...row, similarity: score, shared }; })
     .filter((row) => row.similarity >= 0.42)
     .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, 4);
+    .slice(0, 4)
+    .map((row) => ({ ...row, shared: asWritten(row.shared, row.title, draft.title, row.hypothesis, draft.hypothesis).slice(0, 6) }));
   const outcomes = new Set(attempts.map((row) => row.outcomeStatus).filter((outcome) => outcome !== "not_run"));
   const verdict: PreflightVerdict = !attempts.length ? "new"
     : outcomes.size > 1 ? "mixed_before"

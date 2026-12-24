@@ -1,6 +1,7 @@
 import { ipKeyGenerator, rateLimit, type Options } from "express-rate-limit";
 import type { Request, Response } from "express";
 import { env } from "../config/env";
+import { DatabaseStore } from "../db/rate-limit-store";
 import type { LabtracePrincipal } from "./auth";
 
 export function createRateLimiter(limit: number, windowMs: number, code: string, message: string, options: Partial<Options> = {}) {
@@ -25,11 +26,16 @@ const perPerson = {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-// Counters live in this process. Running several instances needs a shared store.
-export const apiRateLimiter = createRateLimiter(900, 15 * MINUTE, "API_RATE_LIMITED", "Too many requests. Wait a few minutes and try again.");
-export const inferenceRateLimiter = createRateLimiter(20, MINUTE, "INFERENCE_RATE_LIMITED", "That is a lot of questions at once. Wait a moment and ask again.", perPerson);
-export const uploadRateLimiter = createRateLimiter(120, HOUR, "UPLOAD_RATE_LIMITED", "You have reached the hourly upload limit.", perPerson);
-export const invitationRateLimiter = createRateLimiter(20, HOUR, "INVITATION_RATE_LIMITED", "Too many invitations. Try again later.", perPerson);
+/** Limits that matter after a restart are kept in the database. If it is down, so is everything they guard. */
+const shared = (name: string): Partial<Options> => env.NODE_ENV === "test" ? {} : { store: new DatabaseStore(name), passOnStoreError: true };
+
+// Ordinary traffic is counted in memory: generous per network, since a whole campus can share one address, then per person.
+const TOO_MANY = "Too many requests. Wait a few minutes and try again.";
+export const apiRateLimiter = createRateLimiter(6_000, 15 * MINUTE, "API_RATE_LIMITED", TOO_MANY);
+export const researchRateLimiter = createRateLimiter(1_200, 15 * MINUTE, "API_RATE_LIMITED", TOO_MANY, perPerson);
+export const inferenceRateLimiter = createRateLimiter(20, MINUTE, "INFERENCE_RATE_LIMITED", "That is a lot of questions at once. Wait a moment and ask again.", { ...perPerson, ...shared("ask") });
+export const uploadRateLimiter = createRateLimiter(120, HOUR, "UPLOAD_RATE_LIMITED", "You have reached the hourly upload limit.", { ...perPerson, ...shared("upload") });
+export const invitationRateLimiter = createRateLimiter(20, HOUR, "INVITATION_RATE_LIMITED", "Too many new invitations or workspaces. Try again later.", { ...perPerson, ...shared("invite") });
 /** Only failures count, so normal sign-ins never lock out a shared network. */
-export const authRateLimiter = createRateLimiter(20, 15 * MINUTE, "AUTH_RATE_LIMITED", "Too many attempts. Wait 15 minutes and try again.", { skipSuccessfulRequests: true });
-export const signupRateLimiter = createRateLimiter(env.NODE_ENV === "test" ? 10_000 : 40, HOUR, "SIGNUP_RATE_LIMITED", "Too many new accounts from this network. Try again later.", { skipFailedRequests: true });
+export const authRateLimiter = createRateLimiter(20, 15 * MINUTE, "AUTH_RATE_LIMITED", "Too many attempts. Wait 15 minutes and try again.", { skipSuccessfulRequests: true, ...shared("auth") });
+export const signupRateLimiter = createRateLimiter(env.NODE_ENV === "test" ? 10_000 : 40, HOUR, "SIGNUP_RATE_LIMITED", "Too many new accounts from this network. Try again later.", { skipFailedRequests: true, ...shared("signup") });

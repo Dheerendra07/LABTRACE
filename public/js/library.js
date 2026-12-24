@@ -1,6 +1,7 @@
 import { api, busy, button, byline, canWrite, card, confirmSheet, copy, draft, empty, field, filters, flagBadge, FLAGS, form, glyph, go, group, h, icon, input, megabytes, notice, plural, reflow, refresh, row, segments, sheet, statusGlyph, textarea, toast, when } from "./core.js";
 import { newFindingSheet } from "./evidence.js";
 import { current } from "./fields.js";
+import { scene } from "./scenes.js";
 
 const TYPES = { paper: "Paper", lab_note: "Note", dataset: "Dataset notes", experiment_log: "Log", other: "Other" };
 const MAX_FILES = 30;
@@ -121,7 +122,7 @@ export async function library() {
   const draw = () => {
     const shown = documents.filter((item) => matches(item) && `${item.title} ${item.authors.join(" ")} ${item.year ?? ""}`.toLowerCase().includes(query));
     list.replaceChildren(shown.length ? card(shown.slice(0, limit).map((item) => row({
-      href: `#/library/${item.id}`, lead: ["retracted", "concern"].includes(item.flag) ? glyph(FLAGS[item.flag][1], FLAGS[item.flag][0]) : glyph(item.documentType === "paper" ? "file" : "note", item.isReference ? "idle" : ""), title: item.title,
+      href: `#/library/${item.id}`, lead: ["retracted", "concern"].includes(item.flag) ? glyph(FLAGS[item.flag][1], FLAGS[item.flag][0]) : glyph(item.documentType === "paper" ? "file" : "note"), title: item.title,
       sub: [["retracted", "concern"].includes(item.flag) && FLAGS[item.flag][2], byline(item) || TYPES[item.documentType], item.isReference ? "no PDF yet" : item.pageCount && plural(item.pageCount, "page"), item.version > 1 && !item.doi && `version ${item.version}`, item.usedInFindings && `used in ${plural(item.usedInFindings, "finding")}`, !item.authors.length && when(item.updatedAt)].filter(Boolean).join(" · ")
     }))) : h("p", { class: "subtitle" }, "Nothing matches."));
     if (shown.length > limit) list.append(h("div", { style: { marginTop: "14px" } }, button(`Show ${Math.min(PAGE, shown.length - limit)} more`, () => { limit += PAGE; draw(); }, "plain wide")));
@@ -135,7 +136,7 @@ export async function library() {
       filters([["all", "All"], ["paper", "Papers"], ["note", "Notes"], ...(flagged ? [["flagged", `Flagged (${flagged})`]] : [])], "all", (value) => { kind = value; limit = PAGE; draw(); }),
       list,
       h("div", { class: "group-note", style: { marginTop: "14px" } }, `${megabytes(storage.usedBytes)} of ${megabytes(storage.limitBytes)} used`, h("div", { class: "meter" }, h("i", { style: { width: `${Math.max(1, used * 100)}%` } })))
-    ] : empty("library", "Start your library", "Paste a DOI, bring your references over from Zotero, or drop in PDFs. Papers are checked for retractions every week.", canWrite() && h("div", { class: "actions centred" }, button("Add a paper", () => addSourceSheet()), button("Import references", () => addSourceSheet(null, "library"), "soft")))
+    ] : empty(h("div", { class: "still" }, scene("gather")), "Start your library", "Paste a DOI, bring your references over from Zotero, or drop in PDFs. Papers are checked for retractions every week.", canWrite() && h("div", { class: "actions centred" }, button("Add a paper", () => addSourceSheet()), button("Import references", () => addSourceSheet(null, "library"), "soft")))
   };
 }
 

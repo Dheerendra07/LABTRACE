@@ -5,6 +5,7 @@ import { makePdf } from "../test/client";
 import { comparePassage } from "./drift";
 import { buildCitationReferences, checkGrounding, extractKnownCitations, receiptDigest, unknownCitationLabels } from "./evidence";
 import { reciprocalRankFuse } from "./retrieval";
+import { asWritten } from "./similarity";
 import type { RankedEvidence } from "./types";
 
 const evidence: RankedEvidence[] = [
@@ -86,5 +87,14 @@ describe("reading sources", () => {
   it("explains why a file cannot be used", async () => {
     await expect(preparePdf(Buffer.from("plain text file"), "a.pdf")).rejects.toMatchObject({ status: 422, code: "INVALID_PDF" });
     await expect(preparePdf(makePdf([""]), "scan.pdf")).rejects.toMatchObject({ code: "PDF_HAS_NO_TEXT" });
+  });
+});
+
+describe("naming what two records share", () => {
+  it("shows whole words, never the search engine's stems", () => {
+    expect(asWritten(["twenti", "minut", "nap"], "Twenty minute nap before a word test", null)).toEqual(["twenty", "minute", "nap"]);
+  });
+  it("leaves out what it cannot place", () => {
+    expect(asWritten(["zzz", "recal"], "Coffee and recall")).toEqual(["recall"]);
   });
 });

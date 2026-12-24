@@ -8,6 +8,7 @@ import { apiRateLimiter } from "./middleware/rate-limit";
 import { healthRouter } from "./routes/health";
 import { authRouter } from "./routes/auth";
 import { researchRouter } from "./routes/research";
+import { shell, workerScript } from "./services/app-shell";
 import { requestObservabilityMiddleware } from "./middleware/request-observability";
 
 export const app = express();
@@ -29,11 +30,15 @@ app.use(cors({ origin: env.CORS_ORIGIN }));
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/", (_req, res) => res.redirect(302, "/console/"));
+app.get("/console/sw.js", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.type("text/javascript").send(workerScript);
+});
 app.use("/console", express.static(resolve(process.cwd(), "public"), {
   index: "index.html",
   dotfiles: "deny",
   // Always revalidate (ETag), so a deploy is picked up on the next open.
-  setHeaders: (res) => res.setHeader("Cache-Control", "no-cache")
+  setHeaders: (res) => { res.setHeader("Cache-Control", "no-cache"); res.setHeader("X-Labtrace-Shell", shell.version); }
 }));
 app.use("/health", healthRouter);
 app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });

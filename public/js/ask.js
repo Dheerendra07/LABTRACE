@@ -132,7 +132,7 @@ async function run(question, body) {
       body.replaceChildren(empty("question", "Your workspace doesn’t cover this yet", `LABTRACE won’t guess. Add a paper or ${aNoun()} about it, or try different words.`, button("Try different words", () => go("#/ask"), "soft")));
     } else {
       history.replaceState(null, "", `#/ask/${result.id}`);
-      body.parentElement.querySelector(".subtitle").textContent = `Found in ${plural(result.evidence.length, "source")} in ${result.retrievalMs} ms`;
+      body.parentElement.querySelector(".subtitle").textContent = `Found in ${plural(result.evidence.length, "source")}`;
       body.replaceChildren(...answerScreen(result).filter(Boolean));
     }
   };
