@@ -21,6 +21,8 @@ const schema = z.object({
   LABTRACE_OPEN_SIGNUP: z.stringbool().default(true),
   /** Looks papers up by DOI at Crossref and DataCite, and re-checks them weekly for retractions. */
   LABTRACE_PAPER_CHECKS: z.stringbool().default(true),
+  /** Optional. Sent to Crossref with each request, which then allows more of them. */
+  LABTRACE_CONTACT_EMAIL: z.string().email().optional(),
   /** Stored originals per workspace. Keep modest on a small database plan. */
   LABTRACE_WORKSPACE_STORAGE_MB: z.coerce.number().int().min(1).max(100_000).default(60)
 });

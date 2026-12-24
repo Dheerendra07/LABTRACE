@@ -1,4 +1,4 @@
-import { api, ApiError, button, canWrite, card, confirmSheet, copy, empty, go, group, h, icon, notice, plural, reflow, request, row, glyph, toast, when } from "./core.js";
+import { api, ApiError, button, canWrite, card, confirmSheet, copy, empty, go, group, h, icon, notice, plural, readEvents, reflow, request, row, glyph, toast, when } from "./core.js";
 import { linkFor, newFindingSheet, whereText, kindIcon } from "./evidence.js";
 import { aNoun, noun } from "./fields.js";
 
@@ -142,21 +142,12 @@ async function run(question, body) {
     const live = h("div", { class: "answer", "aria-live": "polite" });
     let text = "";
     body.replaceChildren(h("div", { class: "card pad" }, live));
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = ""; let complete = false;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done || !here()) break;
-      buffer += value;
-      for (let end; (end = buffer.indexOf("\n\n")) >= 0; buffer = buffer.slice(end + 2)) {
-        const block = buffer.slice(0, end);
-        const event = block.match(/^event: (.*)$/m)?.[1];
-        const data = JSON.parse(block.match(/^data: (.*)$/m)?.[1] || "{}");
-        if (event === "delta") { text += data.text; live.replaceChildren(h("p", {}, withPills(text))); }
-        if (event === "complete") { complete = true; finish(data); }
-        if (event === "error") throw new ApiError(502, data);
-      }
-    }
+    let complete = false;
+    await readEvents(response, (event, data) => {
+      if (event === "delta") { text += data.text; live.replaceChildren(h("p", {}, withPills(text))); }
+      if (event === "complete") { complete = true; finish(data); }
+      if (event === "error") throw new ApiError(502, data);
+    }, here);
     if (!complete && body.isConnected) throw new ApiError(502, { message: "The answer stopped before it could be checked. Please ask again." });
   } catch (error) {
     if (!body.isConnected) return;

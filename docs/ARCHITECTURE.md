@@ -36,6 +36,27 @@ A finding links to exact passages in an exact version. When a newer version exis
 - A finding stays `unsettled` in search and answers until someone reviews it.
 - A PDF's DOI is only accepted if the registered title appears in the PDF, because papers cite other papers' DOIs. One typed by hand that doesn't match has to be confirmed.
 
+Papers without a DOI are compared by title with the Retraction Watch list after each renewal of it.
+
+## Checking a reference list
+
+```
+file or text ─ services/manuscript.ts ─ research/citations.ts ─ services/reference-check.ts ─ events to the browser
+               (PDF, .docx, text)       (one entry each)        1. DOIs, 40 at a time: our copy, then Crossref, then DataCite
+                                                                2. no DOI: title against the Retraction Watch list
+                                                                3. no title printed: search by volume and page
+```
+
+- **The list is kept here.** Crossref allows one anonymous search a second, and a typical paper has dozens of references without a DOI. `services/retraction-list.ts` fetches the public Retraction Watch file every three days, reading it as a stream, and compares all titles at once through an index on their first 16 letters. A file that is cut short, renamed or damaged is refused and the old list stays. After 14 days without a renewal the list no longer counts, and references are searched for one by one again.
+- **A match must be certain.** The full title, the year (one either way) and the author have to agree. Greek letters, translated titles and swapped names are allowed for. On 156 real papers from the list, evenly spread, 97% were found by title alone. The rest differed in the printed title or year, which is why the page says a misspelled title would be missed.
+- **Notices are kept briefly.** Answers from the registries are reused for 12 hours, across everyone's checks.
+- **Waiting your turn:** people's checks go before weekly background work. Three failed searches in a row end the searching, and what remains is reported as not checked.
+- **Nothing is stored.** The file is read in memory. What remains is public metadata about papers, not who asked.
+
+## Own papers
+
+`services/publications.ts` reads ORCID weekly, finds missing DOIs, and records which notices a person has seen. `research/declaration.ts` writes the draft from retractions dated within five years. It lists papers it couldn't check, and leaves signing to the person.
+
 ## Saving safely
 
 Phones lose signal and colleagues edit the same record, so writes are built for both.
@@ -68,6 +89,10 @@ A database trigger gives each `audit_events` row a sequence number, the previous
 - **Limits are shared:** per-person and sign-in limits are counted in PostgreSQL, so they survive restarts and hold across instances. If counting fails, requests are let through. `services/upkeep.ts` clears old counters and expired sessions every six hours.
 - **Stored text is what was hashed:** characters PostgreSQL cannot keep are removed before hashing.
 
+## Why PostgreSQL
+
+The data is relations: findings rest on passages of versions of papers, in workspaces with members and roles. Integrity rules, transactions, the tamper-evident log, text search and the locks that keep two servers apart all come from one database. A key-value store such as DynamoDB would move each of these into application code, for a scale this product doesn't have.
+
 ## Known limits
 
-Retraction checks are only as good as the registries: papers without a DOI are not watched, and some publishers report late. PDFs are parsed in the web process, two at a time. Similarity and conflict checks compare shared wording, so they can miss a match phrased in completely different words.
+Retraction checks are only as good as the registries, and some publishers report late. A paper without a DOI is found only if its title is written as on the list. Scanned PDFs have no text to read. PDFs are parsed in the web process, a few at a time. Similarity and conflict checks compare shared wording, so they can miss a match phrased in completely different words.

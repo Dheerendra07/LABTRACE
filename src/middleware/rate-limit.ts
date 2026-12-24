@@ -35,6 +35,9 @@ export const apiRateLimiter = createRateLimiter(6_000, 15 * MINUTE, "API_RATE_LI
 export const researchRateLimiter = createRateLimiter(1_200, 15 * MINUTE, "API_RATE_LIMITED", TOO_MANY, perPerson);
 export const inferenceRateLimiter = createRateLimiter(20, MINUTE, "INFERENCE_RATE_LIMITED", "That is a lot of questions at once. Wait a moment and ask again.", { ...perPerson, ...shared("ask") });
 export const uploadRateLimiter = createRateLimiter(120, HOUR, "UPLOAD_RATE_LIMITED", "You have reached the hourly upload limit.", { ...perPerson, ...shared("upload") });
+/** Open to everyone, so it is counted per network. A lab sharing one address still has room. */
+export const openCheckRateLimiter = createRateLimiter(env.NODE_ENV === "test" ? 10_000 : 40, HOUR, "CHECK_RATE_LIMITED", "Many lists were checked from this network in the last hour. Try again later, or sign in.", shared("open-check"));
+export const checkRateLimiter = createRateLimiter(60, HOUR, "CHECK_RATE_LIMITED", "You have checked a lot of lists in the last hour. Try again later.", { ...perPerson, ...shared("check") });
 export const invitationRateLimiter = createRateLimiter(20, HOUR, "INVITATION_RATE_LIMITED", "Too many new invitations or workspaces. Try again later.", { ...perPerson, ...shared("invite") });
 /** Only failures count, so normal sign-ins never lock out a shared network. */
 export const authRateLimiter = createRateLimiter(20, 15 * MINUTE, "AUTH_RATE_LIMITED", "Too many attempts. Wait 15 minutes and try again.", { skipSuccessfulRequests: true, ...shared("auth") });

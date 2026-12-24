@@ -4,6 +4,7 @@ import type { CitationReference } from "../research/types";
 import { loadEvidence } from "./evidence-store";
 import { findConflicts, listFindings } from "./finding-repository";
 import { watchSummary } from "./paper-repository";
+import { unseenNotices } from "./publication-repository";
 import { database, recordActivity, withTransaction, type Scope } from "./pool";
 
 // Answers and receipts ---------------------------------------------------------
@@ -94,9 +95,9 @@ export async function verifyActivity(workspaceId: string): Promise<{ intact: boo
 
 // Overview ----------------------------------------------------------------------
 
-export async function getOverview(workspaceId: string): Promise<unknown> {
+export async function getOverview(workspaceId: string, userId: string | null): Promise<unknown> {
   const db = database();
-  const [counts, findings, conflicts, activity, watch, unfinished] = await Promise.all([
+  const [counts, findings, conflicts, activity, watch, unfinished, ownPapers] = await Promise.all([
     db.query(
       `SELECT (SELECT count(*)::int FROM documents WHERE workspace_id = $1) AS sources,
               (SELECT count(*)::int FROM findings WHERE workspace_id = $1) AS findings,
@@ -114,7 +115,8 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
     db.query<{ id: string; title: string; missing: "result" | "lesson"; createdAt: Date; total: number }>(
       `SELECT id, title, CASE WHEN outcome_status = 'not_run' THEN 'result' ELSE 'lesson' END AS missing, created_at AS "createdAt", count(*) OVER ()::int AS total
        FROM experiments WHERE workspace_id = $1 AND ((outcome_status = 'not_run' AND created_at < now() - interval '7 days') OR (outcome_status IN ('failed', 'inconclusive') AND learnings IS NULL))
-       ORDER BY (outcome_status = 'not_run') DESC, created_at, title LIMIT 3`, [workspaceId])
+       ORDER BY (outcome_status = 'not_run') DESC, created_at, title LIMIT 3`, [workspaceId]),
+    unseenNotices(userId)
   ]);
   // The most serious reason first: people see one line per finding.
   const reasonFor = ({ evidence, evidenceLost }: (typeof findings)[number]) => {
@@ -129,7 +131,7 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
       mismatched: findings.filter((finding) => !finding.needsReview && finding.balance.contradicts > 0 && finding.status === "supported").map(brief),
       // Marked supported while nothing trustworthy supports it.
       unsupported: findings.filter((finding) => !finding.needsReview && finding.status === "supported" && !finding.balance.supports && !finding.balance.contradicts).map(brief),
-      conflicts, papers: watch.flagged
+      conflicts, papers: watch.flagged, ownPapers
     },
     unfinished: { total: unfinished.rows[0]?.total ?? 0, items: unfinished.rows.map(({ total: _total, ...item }) => item) },
     watch: { papers: watch.papers, checkedAt: watch.checkedAt },

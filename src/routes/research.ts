@@ -9,7 +9,7 @@ import {
   addFindingEvidence, createFinding, deleteFinding, dismissConflict, findConflicts, getFinding, listFindings, removeFindingEvidence, reviewFinding
 } from "../db/finding-repository";
 import { deleteDocument, getDocument, getOriginal, listDocuments, renameDocument, saveSource, type DocumentType } from "../db/library-repository";
-import { acknowledgeFlag, addReference, applyRegistry, identifySource, importReferences, listReferences } from "../db/paper-repository";
+import { acknowledgeFlag, addReference, applyRegistry, identifySource, importReferences, listReferences, restingOn } from "../db/paper-repository";
 import { checkDatabase, databaseConfigured, withTransaction } from "../db/pool";
 import {
   createEntity, createRelation, deleteAnswer, deleteEntity, getAnswer, getMap, getOverview, listActivity, listAnswers, saveAnswer, verifyActivity
@@ -25,7 +25,7 @@ import { retrieve } from "../services/ask";
 import { streamAnswer, syncSemanticIndex } from "../services/moss";
 import { preparePdf, prepareText, type PreparedSource } from "../services/pdf-ingestion";
 import { checkSoon, identifyPdf } from "../services/paper-watch";
-import { findWork, type RegistryWork } from "../services/registry";
+import { findWork, findWorks, type RegistryWork } from "../services/registry";
 
 export const researchRouter = Router();
 
@@ -42,7 +42,7 @@ researchRouter.get("/status", route(async (_req, res) => {
 researchRouter.use(requireSession, researchRateLimiter);
 const canWrite = requireResearcherRole;
 
-researchRouter.get("/overview", route(async (_req, res) => { res.json(await getOverview(scopeOf(res).workspaceId)); }));
+researchRouter.get("/overview", route(async (_req, res) => { const { workspaceId, userId } = scopeOf(res); res.json(await getOverview(workspaceId, userId)); }));
 
 researchRouter.get("/search", route(async (req, res) => {
   const { q } = parse(z.object({ q: z.string().trim().min(1).max(200) }), req.query);
@@ -87,7 +87,7 @@ researchRouter.post("/documents/doi", canWrite, uploadRateLimiter, route(async (
 }));
 
 const MAX_IMPORT = 500;
-const MAX_LOOKUPS = 25;
+const MAX_LOOKUPS = 120;
 
 /** A reference manager's export (BibTeX or RIS), or a list of DOIs. */
 researchRouter.post("/documents/import", canWrite, uploadRateLimiter, route(async (req, res) => {
@@ -98,17 +98,21 @@ researchRouter.post("/documents/import", canWrite, uploadRateLimiter, route(asyn
   // Bare DOIs need looking up before they mean anything; full entries are checked afterwards.
   const bare = found.filter((item) => !item.title && item.doi);
   if (bare.length > MAX_LOOKUPS) throw new AppError(413, "TOO_MANY_LOOKUPS", `Paste up to ${MAX_LOOKUPS} DOIs at a time, or export them as BibTeX for more.`);
-  const looked = new Map<string, Reference>(); const queue = bare.map((item) => item.doi!); let unavailable = false;
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let doi = queue.shift(); doi; doi = queue.shift()) { try { const work = await findWork(doi); if (work?.title) looked.set(doi, work); } catch { unavailable = true; } }
-  }));
+  const looked = new Map<string, Reference>(); const answered = new Set<string>();
+  if (bare.length) for await (const works of findWorks(bare.map((item) => item.doi!))) for (const [doi, work] of works) { answered.add(doi); if (work?.title) looked.set(doi, work); }
   const ready = found.flatMap((item) => item.title ? [item] : looked.get(item.doi ?? "") ?? []);
-  if (!ready.length && unavailable) throw new AppError(503, "REGISTRY_UNAVAILABLE", "The paper registry isn’t answering right now. Try again in a minute.");
+  if (!ready.length && bare.some((item) => !answered.has(item.doi!))) throw new AppError(503, "REGISTRY_UNAVAILABLE", "The paper registry isn’t answering right now. Try again in a minute.");
   const scope = scopeOf(res);
   const result = await importReferences(scope, ready);
   void syncSemanticIndex(scope.workspaceId);
   checkSoon(scope.workspaceId);
   res.status(201).json({ ...result, unreadable: found.length - ready.length });
+}));
+
+/** After a reference check: what in this workspace is touched by the papers it found. */
+researchRouter.post("/documents/resting-on", route(async (req, res) => {
+  const { dois } = parse(z.object({ dois: z.array(z.string().max(300)).min(1).max(1_500) }).strict(), req.body);
+  res.json({ papers: await restingOn(scopeOf(res).workspaceId, dois.map((doi) => doi.toLowerCase())) });
 }));
 
 researchRouter.get("/bibliography", route(async (req, res) => {

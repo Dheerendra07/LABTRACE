@@ -12,7 +12,9 @@
 - **Restoring:** a backup is treated as untrusted input. It can only create a new workspace owned by the person restoring it, and originals can only be PDFs or plain text.
 - **On the device:** only the app's own files are stored for offline use, never research.
 - **Evidence:** provider results are only accepted as ids that exist in the same workspace.
-- **Paper lookups:** only a paper's DOI is sent to Crossref or DataCite, with no workspace, account or contact details. The addresses are fixed in code, so a DOI can't direct a request elsewhere. `LABTRACE_PAPER_CHECKS=false` turns lookups off.
+- **Paper lookups:** DOIs are sent to Crossref or DataCite. A reference without one is compared here; only if it prints no title, its DOI is unknown or the local list is out of date is its printed text sent to Crossref as a search. An ORCID iD is sent to ORCID when its owner enters it. No workspace, account or personal details go along; a contact address only if the operator sets `LABTRACE_CONTACT_EMAIL`. The addresses are fixed in code, so a DOI can't direct a request elsewhere. `LABTRACE_PAPER_CHECKS=false` turns all of this off.
+- **The open reference check:** the only feature that does work for people without an account. It accepts requests only from the site itself, 40 an hour per network, with limits on size, pages, unpacked size, time and checks at once. Files are read in memory and never stored or logged.
+- **Own papers:** private to the account, not shared with a workspace or its owner. People can list their own papers, but there is no search by a person's name.
 - **Drafts:** unsent text is kept in that browser only, per account and workspace, and cleared on saving or signing out.
 - **Logs:** request ids, routes and timings. No bodies, questions, cookies or source text.
 

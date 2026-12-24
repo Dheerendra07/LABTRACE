@@ -37,10 +37,11 @@ const REASONS = {
   lost: ["trash", "warn", "Some of its evidence was deleted"], changed: ["alert", "warn", "Its evidence changed since you last checked"]
 };
 
-function attentionRows({ drifted, mismatched, unsupported, conflicts, papers }) {
+function attentionRows({ drifted, mismatched, unsupported, conflicts, papers, ownPapers }) {
   const finding = (item, [name, tone, sub]) => row({ href: `#/findings/${item.id}`, lead: glyph(name, tone), title: item.statement, sub });
   const order = Object.keys(REASONS);
   return [
+    ...ownPapers.map((item) => row({ href: "#/check/papers", lead: glyph(FLAGS[item.flag][1], FLAGS[item.flag][0]), title: item.title, sub: item.flag === "retracted" ? "A paper of yours has been retracted" : "Expression of concern about a paper of yours" })),
     ...[...drifted].sort((a, b) => order.indexOf(a.reason) - order.indexOf(b.reason)).map((item) => finding(item, REASONS[item.reason])),
     ...papers.map((item) => row({ href: `#/library/${item.id}`, lead: glyph(FLAGS[item.flag][1], FLAGS[item.flag][0]), title: item.title, sub: item.flag === "retracted" ? "Retracted paper in your library" : "Expression of concern about this paper" })),
     ...mismatched.map((item) => finding(item, ["split", "bad", "Marked supported, but some evidence contradicts it"])),
@@ -124,6 +125,7 @@ export async function home() {
         step(done[1], "Add a paper", "Paste a DOI, drop in PDFs or bring your references", tile("library", "source"), () => addSourceSheet()),
         step(done[2], `Record ${aNoun()}`, "Especially one that led nowhere", tile("flask", "experiment"), () => newExperimentSheet()),
         step(done[3], "Write down a finding", "Tie it to its evidence and LABTRACE keeps watch", tile("finding", "finding"), () => newFindingSheet()))),
+      group("Before you submit", card(row({ href: "#/check", lead: glyph("shield"), title: "Check your references", sub: "See whether anything you cite has been retracted" }))),
       activity.length > 0 && h("section", { class: "group" }, h("div", { class: "group-head" }, h("h2", {}, "Recent"), h("a", { class: "link", href: "#/activity" }, "See all")), card(activity.map((item) => activityRow(item)))),
       counts.sources + counts.experiments + counts.findings > 0 && h("nav", { class: "tally", "aria-label": "What this workspace holds" }, [["library", counts.sources, counts.sources === 1 ? "source" : "sources"], ["experiments", counts.experiments, noun(counts.experiments)], ["findings", counts.findings, counts.findings === 1 ? "finding" : "findings"]].map(([to, count, label]) => h("a", { href: `#/${to}` }, h("b", {}, count.toLocaleString()), label)))
     ]

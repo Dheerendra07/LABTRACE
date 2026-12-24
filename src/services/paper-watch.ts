@@ -3,43 +3,49 @@ import { applyRegistry, claimDuePapers, releasePapers } from "../db/paper-reposi
 import { withTransaction } from "../db/pool";
 import { findDois, titleAppearsIn } from "../research/references";
 import type { PreparedSource } from "./pdf-ingestion";
+import { refreshPublications } from "./publications";
+import { lookUp } from "./reference-check";
+import { comparePapersWithoutDoi, syncRetractions } from "./retraction-list";
 import { findWork, type RegistryWork } from "./registry";
 
-const BATCH = 40;
-const PARALLEL = 3;
+const BATCH = 800;
 const EVERY_MS = 30 * 60_000;
 
 /** Checks papers that are due. Each DOI is looked up once, however many libraries hold it. */
 export async function checkDuePapers(workspaceId?: string): Promise<number> {
   if (!env.LABTRACE_PAPER_CHECKS) return 0;
   const due = await claimDuePapers(BATCH, workspaceId);
+  if (!due.length) return 0;
   const byDoi = new Map<string, typeof due>();
   for (const paper of due) byDoi.set(paper.doi, [...(byDoi.get(paper.doi) ?? []), paper]);
-  const queue = [...byDoi];
-  await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) {
-      const [doi, papers] = next;
-      try {
-        const work = await findWork(doi);
+  const left = new Map(byDoi);
+  try {
+    for await (const found of lookUp([...byDoi.keys()], { lane: workspaceId ? "people" : "background" })) {
+      for (const [doi, work] of found) {
         // Unknown to the registry is an answer too: nothing to report, ask again next week.
-        if (work) for (const paper of papers) await withTransaction((client) => applyRegistry(client, paper.workspaceId, paper.id, work));
-      } catch {
-        await releasePapers(papers.map((paper) => paper.id)).catch(() => undefined);
+        if (work) for (const paper of byDoi.get(doi) ?? []) await withTransaction((client) => applyRegistry(client, paper.workspaceId, paper.id, work));
+        left.delete(doi);
       }
     }
-  }));
+  } finally {
+    // Whatever wasn't answered is asked again tomorrow.
+    if (left.size) await releasePapers([...left.values()].flat().map((paper) => paper.id)).catch(() => undefined);
+  }
   return due.length;
 }
 
 const report = (error: unknown) => console.error(JSON.stringify({ level: "warn", event: "papers.check_failed", errorName: error instanceof Error ? error.name : "UnknownError" }));
 
 /** Fire and forget, after an import. */
-export const checkSoon = (workspaceId: string): void => { void checkDuePapers(workspaceId).catch(report); };
+export const checkSoon = (workspaceId: string): void => { void checkDuePapers(workspaceId).catch(report).then(() => comparePapersWithoutDoi(workspaceId)).catch(report); };
 
 /** Runs shortly after every start as well, so a server that sleeps still catches up. */
 export function watchPapers(): void {
   if (!env.LABTRACE_PAPER_CHECKS) return;
-  const run = () => { void checkDuePapers().catch(report); };
+  const run = () => {
+    void checkDuePapers().catch(report).then(() => refreshPublications()).catch(report)
+      .then(async () => { if (await syncRetractions() !== null) await comparePapersWithoutDoi(); }).catch(report);
+  };
   setTimeout(run, 15_000).unref();
   setInterval(run, EVERY_MS).unref();
 }

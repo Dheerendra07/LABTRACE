@@ -105,7 +105,8 @@ export async function welcome(root, { invite, onSignedIn }) {
   addEventListener("popstate", () => { if (page.isConnected) page.classList.toggle("signing", Boolean(history.state?.signing)); });
   const page = h("main", { class: `welcome${invite || !state.status || state.expired || history.state?.signing ? " signing" : ""}` },
     brand(), tour({ lead: "h1" }),
-    h("div", { class: "start" }, canJoin && button("Get started", () => open("up"), "wide"), button(canJoin ? "I already have an account" : "Sign in", () => open("in"), canJoin ? "bare wide" : "wide")),
+    h("div", { class: "start" }, canJoin && button("Get started", () => open("up"), "wide"), button(canJoin ? "I already have an account" : "Sign in", () => open("in"), canJoin ? "bare wide" : "wide"),
+      !invite && h("a", { class: "check-link", href: "#/check" }, icon("shield"), "Check your references for retractions, no account needed")),
     h("section", { class: "auth" },
       !invite && h("button", { class: "bar-button auth-back", type: "button", "aria-label": "Back", onclick: () => history.state?.signing ? history.back() : page.classList.remove("signing") }, icon("back")),
       state.expired && notice("idle", "key", "Your session ended", "Sign in again to carry on. Anything you were writing is still on this device."),

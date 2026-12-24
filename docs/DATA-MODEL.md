@@ -15,6 +15,9 @@ The schema is built by `database/migrations/`, in order, starting with `001_init
 - Experiment revision: the previous values of every field an edit changed, who changed it and when.
 - Source file: the original upload, byte for byte, one per document version.
 - Answer: a saved question and answer with its evidence snapshot and receipt.
+- Registry answer (`registry_works`, `registry_matches`): what Crossref or DataCite last said about a DOI, and which paper a printed reference turned out to be, keyed by a digest. Public metadata, shared by everyone, and cleared after 45 to 180 days. Never who asked.
+- Retraction record (`retraction_records`): one line of the Retraction Watch list. `data_syncs` holds when it was last fetched and who may fetch it next.
+- Publication: a person's own paper. It belongs to the account, not to a workspace, so it is not part of a workspace export and goes when the account is deleted.
 - Example workspace: an ordinary workspace marked `is_example`, holding invented records. One per person, and not counted towards the workspace limit.
 - Rate limit: a counter with an expiry, keyed by a limit's name and a hash of who it applies to.
 - Audit event: hash-chained record of important user actions.

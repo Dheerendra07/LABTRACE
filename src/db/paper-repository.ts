@@ -141,6 +141,16 @@ export async function watchSummary(workspaceId: string): Promise<{ papers: numbe
   return { ...totals.rows[0]!, flagged: flagged.rows };
 }
 
+/** Which of these papers are in the library, and which findings rest on them. */
+export async function restingOn(workspaceId: string, dois: string[]): Promise<Array<{ doi: string; sourceId: string; findings: Array<{ id: string; statement: string }> }>> {
+  const result = await database().query<{ doi: string; sourceId: string; findings: Array<{ id: string; statement: string }> }>(
+    `SELECT lower(d.doi) AS doi, d.id AS "sourceId", coalesce((
+       SELECT jsonb_agg(jsonb_build_object('id', f.id, 'statement', f.statement) ORDER BY f.statement, f.id) FROM findings f WHERE f.workspace_id = $1 AND f.id IN (
+         SELECT fe.finding_id FROM finding_evidence fe JOIN document_chunks c ON c.id = fe.chunk_id JOIN document_versions v ON v.id = c.document_version_id WHERE v.document_id = d.id)), '[]'::jsonb) AS findings
+     FROM documents d WHERE d.workspace_id = $1 AND lower(d.doi) = ANY($2::text[]) ORDER BY d.title, d.id`, [workspaceId, dois]);
+  return result.rows;
+}
+
 /** The papers behind one finding, or the whole library, ready to cite. */
 export async function listReferences(workspaceId: string, findingId?: string): Promise<Array<Reference & { note?: string }>> {
   const result = await database().query<Reference & { flag: Flag | null }>(
