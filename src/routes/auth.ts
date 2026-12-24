@@ -2,9 +2,9 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { env } from "../config/env";
 import {
-  addWorkspace, bootstrapFirstOwner, changePassword, completeLogin, createAccount, deleteAccount, findLogin, getPasswordHash,
+  addWorkspace, bootstrapFirstOwner, changePassword, completeLogin, createAccount, deleteAccount, deleteWorkspace, findLogin, getPasswordHash,
   hasUsers, listSessions, listWorkspaces, recordFailedLogin, recoverAccount, removeMember, renameUser, renameWorkspace,
-  RESEARCH_FIELDS, revokeSession, revokeSessionById, rotateRecoveryCode, setWorkspaceField, switchWorkspace, type IssuedSession
+  RESEARCH_FIELDS, revokeSession, revokeSessionById, rotateRecoveryCode, setWorkspaceField, switchWorkspace, transferOwnership, type IssuedSession
 } from "../db/auth-repository";
 import {
   acceptWorkspaceInvitation, createWorkspaceInvitation, joinWorkspace, listWorkspaceInvitations, listWorkspaceMembers,
@@ -12,6 +12,10 @@ import {
 } from "../db/invitation-repository";
 import { authRateLimiter, invitationRateLimiter, signupRateLimiter } from "../middleware/rate-limit";
 import { hashPassword, verifyPassword } from "../auth/password";
+import { restoreBackup, type Restored } from "../db/backup-repository";
+import { receiveFile } from "../lib/upload";
+import { openExample } from "../services/example";
+import { syncSemanticIndex } from "../services/moss";
 import { AppError, notFound, parse, route, uuidParam } from "../lib/http";
 import {
   CSRF_COOKIE, getCookieValue, isSameOrigin, personOf, principalOf, requireAdminOrOwnerRole, requireAdminToken,
@@ -168,6 +172,40 @@ authRouter.post("/workspaces", requireSession, route(async (req, res) => {
   res.status(201).json({ id: await addWorkspace(person.sessionId, person.userId, input.name) });
 }));
 
+/** A finished, invented project to look around in. One per person. */
+authRouter.post("/workspaces/example", requireSession, invitationRateLimiter, route(async (_req, res) => {
+  const person = personOf(res);
+  res.status(201).json({ id: await openExample(person.sessionId, person.userId) });
+}));
+
+// A backup is read whole, so one at a time.
+let restoring = false;
+const oneRestore = (_req: Request, res: Response, next: NextFunction): void => {
+  if (restoring) return next(new AppError(503, "RESTORE_BUSY", "Another backup is being restored right now. Try again in a minute."));
+  restoring = true;
+  res.once("close", () => { restoring = false; });
+  next();
+};
+
+/** Turns an export back into a workspace. Its original files follow, one by one, to /research/originals. */
+authRouter.post("/workspaces/restore", requireSession, invitationRateLimiter, oneRestore, receiveFile(50, "BACKUP_TOO_LARGE", "The text of a backup"), route(async (req, res) => {
+  const person = personOf(res);
+  let file: unknown;
+  try { file = JSON.parse(req.file?.buffer.toString("utf8") ?? ""); } catch { throw new AppError(422, "NOT_A_BACKUP", "That isn’t a LABTRACE export. Choose the .json file from “Export everything”."); }
+  const restored: Restored = await restoreBackup(person, file);
+  void syncSemanticIndex(restored.id);
+  res.status(201).json(restored);
+}));
+
+authRouter.post("/workspace/delete", requireSession, requireOwnerRole, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ currentPassword: z.string().max(128).default("") }).strict(), req.body);
+  const person = personOf(res);
+  // Nothing in the example is anybody's work.
+  if (!person.workspaceIsExample) await confirmPassword(res, input.currentPassword);
+  await deleteWorkspace(person.workspaceId, person.userId);
+  res.json({ status: "deleted" });
+}));
+
 authRouter.post("/workspaces/:workspaceId/open", requireSession, route(async (req, res) => {
   const person = personOf(res);
   await switchWorkspace(person.sessionId, person.userId, uuidParam(req, "workspaceId", "That workspace"));
@@ -196,6 +234,14 @@ authRouter.patch("/members/:userId/role", requireSession, requireOwnerRole, rout
   });
   if (!updated) throw notFound("That person");
   res.json({ status: "updated" });
+}));
+
+authRouter.post("/members/:userId/make-owner", requireSession, requireOwnerRole, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ currentPassword: z.string().max(128) }).strict(), req.body);
+  const target = uuidParam(req, "userId", "That person");
+  const userId = await confirmPassword(res, input.currentPassword);
+  await transferOwnership(principalOf(res).workspaceId, userId, target);
+  res.json({ status: "transferred" });
 }));
 
 authRouter.delete("/members/:userId", requireSession, route(async (req, res) => {

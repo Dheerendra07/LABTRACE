@@ -21,7 +21,7 @@ const unavailable = () => new AppError(503, "REGISTRY_UNAVAILABLE", "The paper r
 async function fetchJson(url: string): Promise<Record<string, any> | null> {
   let response: Response;
   try {
-    response = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "LABTRACE/1.1 (research memory)" }, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "follow" });
+    response = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "LABTRACE/1.2 (research memory)" }, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "follow" });
   } catch { throw unavailable(); }
   if (response.status === 404) { await response.body?.cancel(); return null; }
   if (!response.ok || Number(response.headers.get("content-length") ?? 0) > MAX_BYTES) { await response.body?.cancel(); throw unavailable(); }

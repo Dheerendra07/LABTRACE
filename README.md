@@ -21,7 +21,9 @@ LABTRACE is built around those three problems.
 | **Checks AI against its own citations** | If AI writing is enabled, every sentence is compared with the passage it cites. Uncited claims and numbers that aren't in the source are marked. |
 | **Surfaces disagreement** | Experiments or findings about the same thing with opposite conclusions are shown side by side. |
 | **Keeps an honest history** | The activity log is hash-chained, so an edited, removed or reordered entry is detected. Edited experiments show what changed, including a prediction reworded after the result. |
-| **Lets work in and out** | Add papers by DOI, arXiv link, PDF, or a BibTeX/RIS export from Zotero, Mendeley or EndNote. Take a finding out as a cited report, or references as `.bib` or `.ris`. |
+| **Reminds you to finish the story** | Plans without a result, and failures without a lesson, wait on Home until someone writes them down. |
+| **Never overwrites a colleague** | If two people edit the same record, the second is told who changed it and chooses what to do. |
+| **Lets work in and out** | Add papers by DOI, arXiv link, PDF, or a BibTeX/RIS export from Zotero, Mendeley or EndNote. Take a finding out as a cited report, or references as `.bib` or `.ris`. **Export everything** is a full backup, original files included, that any LABTRACE server can restore. |
 
 It suits any field. Choose a kind of research (lab, computing, clinical, social, humanities, engineering or general) and the words and suggestions follow: a historian sees "leads" and "dead ends", a clinician "studies" and "as predicted". The data and rules are the same for everyone.
 
@@ -29,7 +31,7 @@ It shows where claims come from. It does not certify that they are true.
 
 ## Using it
 
-Open the site, create an account, and you get a private workspace of your own. Nothing is pre-filled: everything in it is yours. Invite colleagues with a single-use link and choose whether they can edit, or only read. On an iPhone, use **Share → Add to Home Screen** to install it as an app.
+Open the site, create an account, and you get a private workspace of your own. Nothing is pre-filled: everything in it is yours. To look around first, open the example, a small invented project kept apart from your work. Invite colleagues with a single-use link and choose whether they can edit, or only read. On an iPhone, use **Share → Add to Home Screen** to install it as an app.
 
 There are no password-reset emails. Your recovery code is shown once when you sign up; keep it.
 
@@ -70,7 +72,7 @@ Open <http://localhost:4000>. Database migrations run on start. To run everythin
 
 ### Deploying to Render
 
-`render.yaml` describes the web service and its database. The service must have `DATABASE_URL`; without it the site loads but nobody can sign in. A Render **free** PostgreSQL database expires after 30 days and is then deleted, so use a paid or external one before storing real research.
+`render.yaml` describes the web service and its database. The service must have `DATABASE_URL`; without it the site loads but nobody can sign in. A Render **free** PostgreSQL database expires after 30 days and is then deleted, so use a paid or external one before storing real research. To move to a new database: export each workspace from Settings, point `DATABASE_URL` at the new database, sign up again, and choose **Restore from an export**.
 
 ## Developing
 

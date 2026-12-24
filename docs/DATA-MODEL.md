@@ -15,6 +15,8 @@ The schema is built by `database/migrations/`, in order, starting with `001_init
 - Experiment revision: the previous values of every field an edit changed, who changed it and when.
 - Source file: the original upload, byte for byte, one per document version.
 - Answer: a saved question and answer with its evidence snapshot and receipt.
+- Example workspace: an ordinary workspace marked `is_example`, holding invented records. One per person, and not counted towards the workspace limit.
+- Rate limit: a counter with an expiry, keyed by a limit's name and a hash of who it applies to.
 - Audit event: hash-chained record of important user actions.
 
 ## Retrieval invariants
@@ -30,7 +32,8 @@ The schema is built by `database/migrations/`, in order, starting with `001_init
 4. A citation must point to a chunk whose version resolves to a document and source location.
 5. Embeddings are tagged with their model. Changing embedding model requires re-embedding or a separately versioned embedding store.
 6. Model-generated relations/findings remain proposed until validated or accepted by a user.
-7. Audit metadata must not contain document bodies, secrets or credentials.
+7. Experiments and findings carry a `revision`. A change made from an older one is refused.
+8. Audit metadata must not contain document bodies, secrets or credentials.
 
 ## Embeddings
 The `embedding` column is reserved and not filled yet; semantic search currently uses Moss.

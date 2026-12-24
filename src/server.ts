@@ -3,6 +3,7 @@ import { env } from "./config/env";
 import { runMigrations } from "./db/migrations";
 import { pool } from "./db/pool";
 import { watchPapers } from "./services/paper-watch";
+import { keepTidy } from "./services/upkeep";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -25,7 +26,7 @@ async function prepareDatabase(connectionString: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  if (env.DATABASE_URL) { await prepareDatabase(env.DATABASE_URL); watchPapers(); }
+  if (env.DATABASE_URL) { await prepareDatabase(env.DATABASE_URL); watchPapers(); keepTidy(); }
   else console.error("DATABASE_URL is not set: accounts and research are unavailable until it is.");
 
   const server = app.listen(env.PORT, () => console.log(`LABTRACE listening on port ${env.PORT}`));

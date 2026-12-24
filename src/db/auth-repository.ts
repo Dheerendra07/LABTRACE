@@ -16,6 +16,8 @@ export interface PublicUser {
   workspaceName: string;
   /** What kind of research this is; null until someone says. Shapes wording, nothing else. */
   workspaceField: ResearchField | null;
+  /** The guided example: invented content, made to be explored. */
+  workspaceIsExample: boolean;
 }
 
 export interface IssuedSession {
@@ -50,7 +52,7 @@ export async function issueSession(db: Db, userId: string, workspaceId: string, 
     [userId, workspaceId, sha256(sessionToken), sha256(csrfToken), deviceLabel]
   );
   const user = await db.query<PublicUser>(
-    `SELECT u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField"
+    `SELECT u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField", w.is_example AS "workspaceIsExample"
      FROM users u JOIN workspace_members wm ON wm.user_id = u.id JOIN workspaces w ON w.id = wm.workspace_id
      WHERE u.id = $1 AND w.id = $2`,
     [userId, workspaceId]
@@ -211,7 +213,7 @@ export async function getSessionByToken(sessionToken: string): Promise<Authentic
   const db = database();
   const result = await db.query<PublicUser & { sessionId: string; csrfHash: string; stale: boolean }>(
     `SELECT s.id AS "sessionId", s.csrf_hash AS "csrfHash", s.last_seen_at < now() - interval '5 minutes' AS stale,
-            u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField"
+            u.id, u.email, u.display_name AS "displayName", wm.role, w.id AS "workspaceId", w.name AS "workspaceName", w.field AS "workspaceField", w.is_example AS "workspaceIsExample"
      FROM user_sessions s
      JOIN users u ON u.id = s.user_id
      JOIN workspace_members wm ON wm.user_id = u.id
@@ -245,7 +247,7 @@ export async function revokeSessionById(userId: string, sessionId: string): Prom
 
 export async function listWorkspaces(userId: string): Promise<unknown[]> {
   const result = await database().query(
-    `SELECT w.id, w.name, wm.role, (SELECT count(*)::int FROM workspace_members m WHERE m.workspace_id = w.id) AS members
+    `SELECT w.id, w.name, wm.role, w.is_example AS "isExample", (SELECT count(*)::int FROM workspace_members m WHERE m.workspace_id = w.id) AS members
      FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id WHERE wm.user_id = $1 ORDER BY wm.created_at`,
     [userId]
   );
@@ -261,15 +263,17 @@ export async function switchWorkspace(sessionId: string, userId: string, workspa
   if (!result.rowCount) throw new AppError(404, "NOT_FOUND", "You are not a member of that workspace.");
 }
 
-export async function addWorkspace(sessionId: string, userId: string, name: string): Promise<string> {
-  return withTransaction(async (client) => {
-    const owned = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM workspace_members WHERE user_id = $1 AND role = 'owner'", [userId]);
-    if (owned.rows[0]!.count >= 10) throw new AppError(409, "WORKSPACE_LIMIT", "You can own up to 10 workspaces.");
-    const id = await createWorkspace(client, userId, name);
-    await client.query("UPDATE user_sessions SET workspace_id = $2 WHERE id = $1", [sessionId, id]);
-    return id;
-  });
+/** Makes a workspace, within the limit per person, and opens it on this device. */
+export async function openNewWorkspace(client: Db, sessionId: string, userId: string, name: string): Promise<string> {
+  const owned = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = $1 AND m.role = 'owner' AND NOT w.is_example", [userId]);
+  if (owned.rows[0]!.count >= 10) throw new AppError(409, "WORKSPACE_LIMIT", "You can own up to 10 workspaces.");
+  const id = await createWorkspace(client, userId, name);
+  await client.query("UPDATE user_sessions SET workspace_id = $2 WHERE id = $1", [sessionId, id]);
+  return id;
 }
+
+export const addWorkspace = (sessionId: string, userId: string, name: string): Promise<string> =>
+  withTransaction((client) => openNewWorkspace(client, sessionId, userId, name));
 
 export async function setWorkspaceField(workspaceId: string, field: ResearchField): Promise<void> {
   await database().query("UPDATE workspaces SET field = $2, updated_at = now() WHERE id = $1", [workspaceId, field]);
@@ -295,6 +299,62 @@ export async function removeMember(workspaceId: string, userId: string, actorId:
   });
 }
 
+export async function findExampleWorkspace(userId: string, db: Db = database()): Promise<string | null> {
+  const found = await db.query<{ id: string }>(
+    "SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id WHERE m.user_id = $1 AND m.role = 'owner' AND w.is_example LIMIT 1", [userId]);
+  return found.rows[0]?.id ?? null;
+}
+
+export async function createExampleWorkspace(userId: string): Promise<{ id: string; fresh: boolean }> {
+  return withTransaction(async (client) => {
+    // A double tap must not make two.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 7003))", [userId]);
+    const existing = await findExampleWorkspace(userId, client);
+    if (existing) return { id: existing, fresh: false };
+    const id = await createWorkspace(client, userId, "Example: naps and memory");
+    await client.query("UPDATE workspaces SET is_example = TRUE, field = 'social' WHERE id = $1", [id]);
+    return { id, fresh: true };
+  });
+}
+
+export const openWorkspace = async (sessionId: string, workspaceId: string): Promise<void> => {
+  await database().query("UPDATE user_sessions SET workspace_id = $2 WHERE id = $1", [sessionId, workspaceId]);
+};
+
+async function eraseWorkspaces(db: Db, ids: string[]): Promise<void> {
+  // Relation evidence is ON DELETE RESTRICT, so clear it before the cascade.
+  await db.query("UPDATE research_relations SET evidence_chunk_id = NULL WHERE workspace_id = ANY($1::uuid[])", [ids]);
+  await db.query("DELETE FROM workspaces WHERE id = ANY($1::uuid[])", [ids]);
+}
+export const deleteWorkspaceById = (id: string): Promise<void> => withTransaction((client) => eraseWorkspaces(client, [id]));
+
+/** Erases a workspace nobody else uses, and leaves its owner somewhere to be. */
+export async function deleteWorkspace(workspaceId: string, userId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query("SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE", [workspaceId]);
+    const others = await client.query("SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id <> $2 LIMIT 1", [workspaceId, userId]);
+    if (others.rowCount) throw new AppError(409, "WORKSPACE_HAS_MEMBERS", "Other people still use this workspace. Make one of them the owner, or remove them first.");
+    await eraseWorkspaces(client, [workspaceId]);
+    await homeWorkspace(client, userId);
+  });
+}
+
+/** Hands a workspace to another member. The previous owner stays on as an admin. */
+export async function transferOwnership(workspaceId: string, fromId: string, toId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query("SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE", [workspaceId]);
+    const roles = await client.query<{ user_id: string; role: WorkspaceRole }>(
+      "SELECT user_id, role FROM workspace_members WHERE workspace_id = $1 AND user_id = ANY($2::uuid[]) FOR UPDATE", [workspaceId, [fromId, toId]]);
+    const roleOf = (id: string) => roles.rows.find((row) => row.user_id === id)?.role;
+    const was = roleOf(toId);
+    if (!was || fromId === toId) throw new AppError(404, "NOT_FOUND", "Choose another member of this workspace.");
+    if (roleOf(fromId) !== "owner") throw new AppError(403, "OWNER_ROLE_REQUIRED", "Only the workspace owner can do this.");
+    await client.query("UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2", [workspaceId, fromId]);
+    await client.query("UPDATE workspace_members SET role = 'owner' WHERE workspace_id = $1 AND user_id = $2", [workspaceId, toId]);
+    await recordActivity(client, { workspaceId, userId: fromId }, "member.role_changed", "user", toId, { from: was, to: "owner" });
+  });
+}
+
 /** Permanently deletes the account and every workspace only this person uses. */
 export async function deleteAccount(userId: string): Promise<void> {
   await withTransaction(async (client) => {
@@ -305,15 +365,10 @@ export async function deleteAccount(userId: string): Promise<void> {
       [userId]
     );
     if (shared.rows[0]) {
-      throw new AppError(409, "WORKSPACE_HAS_MEMBERS", `Other people still use “${shared.rows[0].name}”. Remove them before deleting your account.`);
+      throw new AppError(409, "WORKSPACE_HAS_MEMBERS", `Other people still use “${shared.rows[0].name}”. Make one of them the owner, or remove them, before deleting your account.`);
     }
-    // relation evidence is ON DELETE RESTRICT, so clear it before the cascade.
-    await client.query(
-      `UPDATE research_relations SET evidence_chunk_id = NULL WHERE workspace_id IN
-         (SELECT workspace_id FROM workspace_members WHERE user_id = $1 AND role = 'owner')`, [userId]);
-    await client.query(
-      `DELETE FROM workspaces WHERE id IN
-         (SELECT workspace_id FROM workspace_members WHERE user_id = $1 AND role = 'owner')`, [userId]);
+    const owned = await client.query<{ id: string }>("SELECT workspace_id AS id FROM workspace_members WHERE user_id = $1 AND role = 'owner'", [userId]);
+    await eraseWorkspaces(client, owned.rows.map((row) => row.id));
     await client.query("DELETE FROM users WHERE id = $1", [userId]);
   });
 }

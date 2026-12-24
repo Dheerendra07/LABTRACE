@@ -46,6 +46,7 @@ export function describeError(error: unknown): { status: number; code: string; m
   switch (candidate?.code) {
     case "23503": return { status: 404, code: "LINKED_RECORD_NOT_FOUND", message: "A linked record does not exist in this workspace." };
     case "23505": return { status: 409, code: "ALREADY_EXISTS", message: "That record already exists." };
+    case "40001": case "40P01": return { status: 503, code: "TRY_AGAIN", message: "Someone else was saving at the same moment. Try again." };
     case "57014": return { status: 503, code: "QUERY_TIMEOUT", message: "That took too long. Try a narrower request." };
     case "ECONNREFUSED": case "ENOTFOUND": case "ETIMEDOUT": case "57P01": case "57P03": case "53300": case "42P01":
       return { status: 503, code: "DATABASE_UNAVAILABLE", message: "The research database is not reachable right now. Try again shortly." };

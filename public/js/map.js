@@ -3,7 +3,17 @@ import { Noun, noun } from "./fields.js";
 
 const KINDS = { source: ["file", "Sources", "library"], experiment: ["flask", "Experiments", "experiments"], finding: ["finding", "Findings", "findings"], topic: ["map", "Topics"] };
 const TOPIC_TYPES = { question: "Question", hypothesis: "Hypothesis", method: "Method", dataset: "Dataset", model: "Model", metric: "Metric", researcher: "Person", code_version: "Code version" };
-const short = (text) => text.length > 26 ? `${text.slice(0, 25)}…` : text;
+/** A name on two short lines, so neighbours don't run into each other. */
+function twoLines(text) {
+  const lines = [""];
+  for (const word of text.split(/\s+/)) {
+    const joined = `${lines.at(-1)} ${word}`.trim();
+    if (joined.length <= 17 || !lines.at(-1)) lines[lines.length - 1] = joined; else lines.push(word);
+  }
+  const shown = lines.slice(0, 2).map((line) => line.length > 19 ? `${line.slice(0, 18)}…` : line);
+  if (lines.length > 2 && !shown[1].endsWith("…")) shown[1] += "…";
+  return shown.map((line, index) => s("tspan", { x: 0, dy: index ? 13 : 0 }, line));
+}
 const detailName = (node) => node.type === "topic" ? TOPIC_TYPES[node.detail] : node.type === "source" ? "Source" : STATUS[node.detail]?.[2];
 
 /** A small force layout: connected things pull together, everything else keeps its distance. */
@@ -17,7 +27,8 @@ function layout(nodes, edges) {
     const force = nodes.map((node) => [-node.x * .022, -node.y * .028]);
     for (let a = 0; a < nodes.length; a += 1) for (let b = a + 1; b < nodes.length; b += 1) {
       const dx = nodes[a].x - nodes[b].x || .1; const dy = nodes[a].y - nodes[b].y || .1;
-      const push = 11000 / Math.max(dx * dx + dy * dy, 60); const distance = Math.hypot(dx, dy);
+      // Names are wider than they are tall, so sideways neighbours need more room.
+      const push = 11000 / Math.max(dx * dx * .55 + dy * dy, 60); const distance = Math.hypot(dx, dy);
       force[a][0] += dx / distance * push; force[a][1] += dy / distance * push; force[b][0] -= dx / distance * push; force[b][1] -= dy / distance * push;
     }
     for (const [a, b] of links) {
@@ -41,7 +52,7 @@ function drawing(nodes, edges, onPick) {
     const symbol = icon(KINDS[node.type][0]);
     for (const [key, value] of [["x", -9], ["y", -9], ["width", 18], ["height", 18]]) symbol.setAttribute(key, value);
     const element = s("g", { class: "node", transform: `translate(${node.x} ${node.y})`, role: "button", tabindex: 0, "aria-label": `${node.name}, ${detailName(node)}` },
-      s("circle", { r: 16, class: `kind-${node.type}` }), symbol, s("text", { y: 31, "text-anchor": "middle" }, short(node.name)), s("title", {}, node.name));
+      s("circle", { r: 16, class: `kind-${node.type}` }), symbol, s("text", { y: 31, "text-anchor": "middle" }, twoLines(node.name)), s("title", {}, node.name));
     element.addEventListener("click", () => onPick(node));
     element.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(node); } });
     const near = new Set([node.id, ...edges.filter((edge) => edge.from === node.id || edge.to === node.id).flatMap((edge) => [edge.from, edge.to])]);
@@ -89,11 +100,11 @@ export async function map() {
     const label = input({ maxlength: 80, placeholder: "is measured by" });
     return form([field("From", source), field("How they relate", label), field("To", target)], "Connect", async () => { await api.post("/research/relationships", { sourceEntityId: source.value, targetEntityId: target.value, relationType: label.value }); close(); toast("Connected"); refresh(); });
   });
-  const pick = (node) => sheet(short(node.name), (close) => {
+  const pick = (node) => sheet(node.name, (close) => {
     const near = edges.filter((edge) => edge.from === node.id || edge.to === node.id);
     const kind = KINDS[node.type];
     return [
-      h("p", { class: "prose", style: { marginBottom: "6px" } }, node.name), h("p", { class: "row-sub", style: { marginBottom: "16px" } }, detailName(node)),
+      h("p", { class: "row-sub", style: { marginBottom: "16px" } }, detailName(node)),
       near.length > 0 && h("div", { style: { marginBottom: "18px" } }, card(near.map((edge) => { const other = byId.get(edge.from === node.id ? edge.to : edge.from); return row({ lead: glyph(KINDS[other.type][0]), title: other.name, sub: edge.label, onclick: () => { close(); setTimeout(() => pick(other), 280); } }); }))),
       kind[2] && h("a", { class: "button wide", href: `#/${kind[2]}/${node.id}`, onclick: close }, "Open"),
       node.type === "topic" && canWrite() && h("div", { class: "actions", style: { margin: 0 } }, topics.length > 1 && button("Connect", () => { close(); setTimeout(() => connect(node), 280); }, "soft"),

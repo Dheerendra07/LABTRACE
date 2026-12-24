@@ -1,5 +1,6 @@
-import { api, badge, button, canWrite, card, confirmSheet, draft, empty, field, filters, form, go, group, h, icon, input, notice, plural, refresh, row, segments, sheet, STATUS, statusGlyph, textarea, toast, when } from "./core.js";
+import { api, badge, basedOn, button, canWrite, card, confirmSheet, draft, empty, field, filters, form, go, group, h, icon, input, newId, notice, plural, refresh, row, segments, sheet, STATUS, statusGlyph, textarea, toast, when } from "./core.js";
 import { changeList, newFindingSheet } from "./evidence.js";
+import { scene } from "./scenes.js";
 import { current, Noun, noun, outcomeOptions } from "./fields.js";
 
 const VERDICTS = {
@@ -50,6 +51,8 @@ function pairs(label, initial = {}, suggestions = [], [nameHint, valueHint] = ["
 export function newExperimentSheet({ existing, repeatOf } = {}) {
   const origin = existing || repeatOf || {};
   const { labels, hints, setup, metrics: usualMetrics } = current();
+  const id = newId();
+  const save = existing && basedOn(existing, `#/experiments/${existing.id}`, "Press Save again to replace it with yours. Theirs stays in the history.");
   sheet(existing ? `Edit ${noun()}` : repeatOf ? `Repeat ${noun()}` : `New ${noun()}`, (close) => {
     const title = input({ maxlength: 240, placeholder: hints.title, value: origin.title || "" });
     const hypothesis = textarea({ maxlength: 5000, rows: 2, placeholder: hints.hypothesis, value: origin.hypothesis || "" });
@@ -76,12 +79,15 @@ export function newExperimentSheet({ existing, repeatOf } = {}) {
         ...(planned && !existing ? {} : { learnings: learnings.value, metrics: measured.read() }),
         tags: [...new Set(tags.value.split(",").map((tag) => tag.trim()).filter(Boolean))].slice(0, 12), ...(repeatOf ? { parentExperimentId: repeatOf.id } : {})
       };
-      if (existing) { await api.patch(`/research/experiments/${existing.id}`, body); close(); toast("Changes saved"); refresh(); return; }
-      const { experiment: created } = await api.post("/research/experiments", body);
+      if (existing) { await save((revision) => api.patch(`/research/experiments/${existing.id}`, { ...body, revision })); close(); toast("Changes saved"); refresh(); return; }
+      const { experiment: created } = await api.post("/research/experiments", { ...body, id });
       kept?.done(); close(); toast(`${Noun()} saved`); go(`#/experiments/${created.id}`);
     });
   });
 }
+
+/** From Home, straight to the question, without a stop at the record. */
+export const resultFor = async (id) => { const item = await api.get(`/research/experiments/${id}`); if (item.outcomeStatus === "not_run") resultSheet(item); else newExperimentSheet({ existing: item }); };
 
 /** The moment that matters most and gets skipped most: three questions, nothing else. */
 function resultSheet(item) {
@@ -91,36 +97,41 @@ function resultSheet(item) {
     const learnings = textarea({ maxlength: 10000, rows: 3, placeholder: "What would you tell someone about to try this?", value: item.learnings || "" });
     const measured = pairs(labels.metrics, item.metrics, metrics, hints.metric);
     const kept = draft(`result:${item.id}`, { learnings });
+    const save = basedOn(item, `#/experiments/${item.id}`, "Press Save again to replace it with yours.");
     return form([
       kept.node,
       item.hypothesis && notice("idle", "bulb", `You expected`, h("div", { class: "prose" }, item.hypothesis)),
       h("div", { class: "field" }, outcome), field("What did you learn?", learnings, "One honest sentence is enough."), measured
     ], "Save result", async () => {
-      await api.patch(`/research/experiments/${item.id}`, { outcomeStatus: outcome.value, learnings: learnings.value, metrics: measured.read() });
+      await save((revision) => api.patch(`/research/experiments/${item.id}`, { outcomeStatus: outcome.value, learnings: learnings.value, metrics: measured.read(), revision }));
       kept.done(); close(); toast("Result saved"); refresh();
     });
   });
 }
 
-export async function experiments() {
+export async function experiments(_params, search) {
   const { experiments: all } = await api.get("/research/experiments");
   const { outcomes } = current();
   const list = h("div");
-  let outcome = "all"; let query = "";
+  // Planned, or finished badly without a word about why.
+  const isOpen = (item) => item.outcomeStatus === "not_run" || (item.outcomeStatus !== "succeeded" && !item.learnings);
+  const PAGE = 100; let limit = PAGE;
+  let outcome = search.get("show") === "open" ? "open" : "all"; let query = "";
   const draw = () => {
-    const shown = all.filter((item) => (outcome === "all" || item.outcomeStatus === outcome) && `${item.title} ${item.tags.join(" ")}`.toLowerCase().includes(query));
-    list.replaceChildren(shown.length ? card(shown.map((item) => row({
+    const shown = all.filter((item) => (outcome === "all" || (outcome === "open" ? isOpen(item) : item.outcomeStatus === outcome)) && `${item.title} ${item.tags.join(" ")} ${item.learnings ?? ""}`.toLowerCase().includes(query));
+    list.replaceChildren(shown.length ? card(shown.slice(0, limit).map((item) => row({
       href: `#/experiments/${item.id}`, lead: statusGlyph(item.outcomeStatus), title: item.title,
       sub: [STATUS[item.outcomeStatus][2], when(item.createdAt), item.repeats && `repeated ${plural(item.repeats, "time")}`, item.learnings].filter(Boolean).join(" · ").slice(0, 170)
     }))) : h("p", { class: "subtitle" }, query ? "Nothing matches." : "None yet."));
+    if (shown.length > limit) list.append(h("div", { style: { marginTop: "14px" } }, button(`Show ${Math.min(PAGE, shown.length - limit)} more`, () => { limit += PAGE; draw(); }, "plain wide")));
   };
   draw();
   return {
     title: Noun(2), action: canWrite() && { label: `New ${noun()}`, icon: "plus", run: () => newExperimentSheet() },
     node: all.length ? [
-      all.length > 7 && h("div", { class: "searchbox" }, icon("search"), h("input", { type: "search", placeholder: "Filter by title or tag", "aria-label": "Filter by title or tag", oninput: (event) => { query = event.target.value.trim().toLowerCase(); draw(); } })),
-      filters([["all", "All"], ...["failed", "succeeded", "inconclusive", "not_run"].map((key) => [key, outcomes[key]])], "all", (value) => { outcome = value; draw(); }), list
-    ] : empty("flask", "Record what you try", "Write down plans, results and dead ends. Before you start something new, LABTRACE checks whether it’s been tried.", canWrite() && button(`New ${noun()}`, () => newExperimentSheet()))
+      all.length > 7 && h("div", { class: "searchbox" }, icon("search"), h("input", { type: "search", placeholder: "Title, tag or lesson", "aria-label": "Filter by title, tag or lesson", oninput: (event) => { query = event.target.value.trim().toLowerCase(); limit = PAGE; draw(); } })),
+      filters([["all", "All"], ...(all.some(isOpen) ? [["open", "Left open"]] : []), ...["failed", "succeeded", "inconclusive", "not_run"].map((key) => [key, outcomes[key]])], outcome, (value) => { outcome = value; limit = PAGE; draw(); }), list
+    ] : empty(h("div", { class: "still" }, scene("deadEnd")), "Record what you try", "Write down plans, results and dead ends. Before you start something new, LABTRACE checks whether it’s been tried.", canWrite() && button(`New ${noun()}`, () => newExperimentSheet()))
   };
 }
 

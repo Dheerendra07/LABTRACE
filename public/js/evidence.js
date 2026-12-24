@@ -1,4 +1,4 @@
-import { api, badge, byline, draft, field, FLAGS, form, go, h, icon, input, notice, reflow, refresh, segments, sheet, STATUS, textarea, toast } from "./core.js";
+import { api, badge, byline, draft, field, FLAGS, form, go, h, icon, input, newId, notice, reflow, refresh, segments, sheet, STATUS, textarea, toast } from "./core.js";
 import { current, Noun, noun } from "./fields.js";
 
 const KIND_NAMES = { uploaded_pdf: "Paper", text_source: "Note", experiment_record: "Experiment", research_finding: "Finding", research_entity: "Topic", research_relationship: "Link" };
@@ -92,6 +92,7 @@ const STATUS_OPTIONS = [["supported", "Supported"], ["contradicted", "Contradict
 export const statusPicker = (initial) => h("select", { class: "input" }, STATUS_OPTIONS.map(([value, label]) => h("option", { value, selected: value === initial }, label)));
 
 export function newFindingSheet({ statement = "", evidence = [], sourceKind = "researcher_note" } = {}) {
+  const id = newId();
   sheet("New finding", (close) => {
     const text = textarea({ placeholder: current().hints.finding, maxlength: 5000 });
     text.value = statement;
@@ -105,7 +106,7 @@ export function newFindingSheet({ statement = "", evidence = [], sourceKind = "r
       picker,
       field("Your judgement", status, "You decide. LABTRACE only shows when the evidence disagrees.")
     ], "Save finding", async () => {
-      const { finding } = await api.post("/research/findings", { statement: text.value, status: status.value, sourceKind, evidence: picker.links() });
+      const { finding } = await api.post("/research/findings", { id, statement: text.value, status: status.value, sourceKind, evidence: picker.links() });
       kept?.done();
       close();
       toast("Finding saved");

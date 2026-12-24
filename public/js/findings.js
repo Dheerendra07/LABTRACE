@@ -1,23 +1,29 @@
-import { api, badge, busy, button, canWrite, card, confirmSheet, copy, empty, glyph, field, filters, form, go, group, h, icon, notice, plural, refresh, request, row, sheet, STATUS, statusGlyph, statusName, textarea, toast, when } from "./core.js";
+import { api, badge, basedOn, busy, button, canWrite, card, confirmSheet, copy, empty, glyph, field, filters, form, go, group, h, icon, notice, plural, refresh, request, row, sheet, STATUS, statusGlyph, statusName, textarea, toast, when } from "./core.js";
 import { addEvidenceSheet, newFindingSheet, statusPicker, trace } from "./evidence.js";
 import { noun } from "./fields.js";
+import { scene } from "./scenes.js";
 
 const balanceText = ({ supports, contradicts }) => supports || contradicts ? [supports && `${plural(supports, "source")} for`, contradicts && `${contradicts} against`].filter(Boolean).join(", ") : "Context only";
 
 export async function findings() {
   const { findings: all } = await api.get("/research/findings");
   const list = h("div");
-  const draw = (kind) => {
-    const shown = all.filter((item) => kind === "all" || (kind === "review" ? item.needsReview : item.status === kind));
-    list.replaceChildren(shown.length ? card(shown.map((item) => row({ href: `#/findings/${item.id}`, lead: item.needsReview ? statusGlyphReview() : statusGlyph(item.status), title: item.statement, sub: item.needsReview ? reviewReason(item) : `${statusName(item.status)} · ${balanceText(item.balance)}` })))
-      : h("p", { class: "subtitle" }, kind === "review" ? "Nothing needs a review." : "None yet."));
+  const PAGE = 100;
+  let kind = "all"; let query = ""; let limit = PAGE;
+  const draw = () => {
+    const shown = all.filter((item) => (kind === "all" || (kind === "review" ? item.needsReview : item.status === kind)) && item.statement.toLowerCase().includes(query));
+    list.replaceChildren(shown.length ? card(shown.slice(0, limit).map((item) => row({ href: `#/findings/${item.id}`, lead: item.needsReview ? statusGlyphReview() : statusGlyph(item.status), title: item.statement, sub: item.needsReview ? reviewReason(item) : `${statusName(item.status)} · ${balanceText(item.balance)}` })))
+      : h("p", { class: "subtitle" }, query ? "Nothing matches." : kind === "review" ? "Nothing needs a review." : "None yet."));
+    if (shown.length > limit) list.append(h("div", { style: { marginTop: "14px" } }, button(`Show ${Math.min(PAGE, shown.length - limit)} more`, () => { limit += PAGE; draw(); }, "plain wide")));
   };
-  draw("all");
+  draw();
   const review = all.filter((item) => item.needsReview).length;
   return {
     title: "Findings", action: canWrite() && { label: "New finding", icon: "plus", run: () => newFindingSheet() },
-    node: all.length ? [filters([["all", "All"], ["review", review ? `Needs review (${review})` : "Needs review"], ["supported", "Supported"], ["contradicted", "Contradicted"], ["inconclusive", "Inconclusive"]], "all", draw), list]
-      : empty("finding", "Turn evidence into findings", `A finding is one sentence you’d defend, tied to the exact passages and ${noun(2)} behind it. If those change, you’ll know.`, canWrite() && button("New finding", () => newFindingSheet()))
+    node: all.length ? [
+      all.length > 7 && h("div", { class: "searchbox" }, icon("search"), h("input", { type: "search", placeholder: "Find a finding", "aria-label": "Filter findings", oninput: (event) => { query = event.target.value.trim().toLowerCase(); limit = PAGE; draw(); } })),
+      filters([["all", "All"], ["review", review ? `Needs review (${review})` : "Needs review"], ["supported", "Supported"], ["contradicted", "Contradicted"], ["inconclusive", "Inconclusive"]], "all", (value) => { kind = value; limit = PAGE; draw(); }), list]
+      : empty(h("div", { class: "still" }, scene("fray")), "Turn evidence into findings", `A finding is one sentence you’d defend, tied to the exact passages and ${noun(2)} behind it. If those change, you’ll know.`, canWrite() && button("New finding", () => newFindingSheet()))
   };
 }
 export function reviewReason({ evidence, evidenceLost }) {
@@ -50,9 +56,10 @@ function reviewSheet(item) {
   sheet("Review finding", (close) => {
     const statement = textarea({ value: item.statement, maxlength: 5000 });
     const status = statusPicker(item.status);
+    const save = basedOn(item, `#/findings/${item.id}`, "Press Save again to add yours after it. Both stay in the history.");
     const reason = textarea({ rows: 2, maxlength: 1000, placeholder: "Checked version 3: the effect is smaller but still there." });
     return form([field("Finding", statement), field("Your judgement", status), field("Why (optional)", reason, "Kept in the history, so others can follow your reasoning.")], "Save review", async () => {
-      await api.post(`/research/findings/${item.id}/review`, { statement: statement.value, status: status.value, ...(reason.value.trim() ? { reason: reason.value } : {}) });
+      await save((revision) => api.post(`/research/findings/${item.id}/review`, { statement: statement.value, status: status.value, revision, readAt: item.readAt, ...(reason.value.trim() ? { reason: reason.value } : {}) }));
       close(); toast("Review saved"); refresh();
     });
   });

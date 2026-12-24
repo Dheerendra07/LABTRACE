@@ -290,6 +290,6 @@ withDatabase("research", () => {
     expect((await person.get("/research/search?q=vocab")).body.results[0]).toMatchObject({ title: "Tokeniser vocabulary ablation", outcome: "inconclusive" });
     expect((await person.get("/research/search?q=%27%20%3A*%20%7C%20%5C")).status).toBe(200); // hostile characters
     const data = (await person.get("/research/export")).body;
-    expect(data).toMatchObject({ format: "labtrace-export-v1", experiments: [{ title: "Tokeniser vocabulary ablation" }] });
+    expect(data).toMatchObject({ format: "labtrace-export-v2", experiments: [{ title: "Tokeniser vocabulary ablation" }] });
   });
 });

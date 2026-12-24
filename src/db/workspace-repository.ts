@@ -26,7 +26,7 @@ export async function saveAnswer(scope: Scope, input: {
 export async function listAnswers(workspaceId: string): Promise<unknown[]> {
   const result = await database().query(
     `SELECT a.id, a.question, a.mode, a.created_at AS "createdAt", jsonb_array_length(a.evidence) AS sources, u.display_name AS "askedBy"
-     FROM research_answers a LEFT JOIN users u ON u.id = a.asked_by WHERE a.workspace_id = $1 ORDER BY a.created_at DESC LIMIT 100`, [workspaceId]);
+     FROM research_answers a LEFT JOIN users u ON u.id = a.asked_by WHERE a.workspace_id = $1 ORDER BY a.created_at DESC LIMIT 1000`, [workspaceId]);
   return result.rows;
 }
 
@@ -42,7 +42,9 @@ export async function getAnswer(workspaceId: string, id: string): Promise<unknow
   if (!answer) throw notFound("That answer");
   const [records, logged] = await Promise.all([
     loadEvidence(workspaceId, answer.evidence.map((item) => item.sourceId)),
-    db.query<{ receipt: string }>("SELECT metadata->>'receipt' AS receipt FROM audit_events WHERE workspace_id = $1 AND action = 'answer.saved' AND resource_id = $2 LIMIT 1", [workspaceId, id])
+    db.query<{ receipt: string }>(// A restored answer is vouched for by the entry about the restore.
+      `SELECT coalesce(metadata->>'receipt', metadata->'receipts'->>($2::uuid::text)) AS receipt FROM audit_events
+       WHERE workspace_id = $1 AND ((action = 'answer.saved' AND resource_id = $2) OR (action = 'workspace.restored' AND metadata->'receipts' ? ($2::uuid::text))) LIMIT 1`, [workspaceId, id])
   ]);
   const sources = answer.evidence.map((item) => {
     const now = records.get(item.sourceId);
@@ -69,7 +71,7 @@ export async function deleteAnswer(scope: Scope, id: string): Promise<void> {
 
 export async function listActivity(workspaceId: string, limit = 50, before?: number): Promise<unknown[]> {
   const result = await database().query(
-    `SELECT a.chain_seq::int AS seq, a.action, a.resource_type AS "resourceType", a.resource_id AS "resourceId", a.metadata,
+    `SELECT a.chain_seq::int AS seq, a.action, a.resource_type AS "resourceType", a.resource_id AS "resourceId", a.metadata - 'receipts' AS metadata,
             a.created_at AS "at", a.event_hash AS hash, u.display_name AS "by"
      FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
      WHERE a.workspace_id = $1 AND ($3::bigint IS NULL OR a.chain_seq < $3) ORDER BY a.chain_seq DESC LIMIT $2`, [workspaceId, limit, before ?? null]);
@@ -94,7 +96,7 @@ export async function verifyActivity(workspaceId: string): Promise<{ intact: boo
 
 export async function getOverview(workspaceId: string): Promise<unknown> {
   const db = database();
-  const [counts, findings, conflicts, activity, watch] = await Promise.all([
+  const [counts, findings, conflicts, activity, watch, unfinished] = await Promise.all([
     db.query(
       `SELECT (SELECT count(*)::int FROM documents WHERE workspace_id = $1) AS sources,
               (SELECT count(*)::int FROM findings WHERE workspace_id = $1) AS findings,
@@ -107,7 +109,12 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
               count(*) FILTER (WHERE outcome_status = 'not_run')::int AS planned,
               count(*) FILTER (WHERE outcome_status IN ('failed', 'inconclusive') AND learnings IS NULL)::int AS "withoutLesson"
        FROM experiments WHERE workspace_id = $1`, [workspaceId]),
-    listFindings(workspaceId), findConflicts(workspaceId), listActivity(workspaceId, 6), watchSummary(workspaceId)
+    listFindings(workspaceId), findConflicts(workspaceId), listActivity(workspaceId, 4), watchSummary(workspaceId),
+    // Written down as a plan and then forgotten, or ended without saying what it taught.
+    db.query<{ id: string; title: string; missing: "result" | "lesson"; createdAt: Date; total: number }>(
+      `SELECT id, title, CASE WHEN outcome_status = 'not_run' THEN 'result' ELSE 'lesson' END AS missing, created_at AS "createdAt", count(*) OVER ()::int AS total
+       FROM experiments WHERE workspace_id = $1 AND ((outcome_status = 'not_run' AND created_at < now() - interval '7 days') OR (outcome_status IN ('failed', 'inconclusive') AND learnings IS NULL))
+       ORDER BY (outcome_status = 'not_run') DESC, created_at LIMIT 3`, [workspaceId])
   ]);
   // The most serious reason first: people see one line per finding.
   const reasonFor = ({ evidence, evidenceLost }: (typeof findings)[number]) => {
@@ -124,6 +131,7 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
       unsupported: findings.filter((finding) => !finding.needsReview && finding.status === "supported" && !finding.balance.supports && !finding.balance.contradicts).map(brief),
       conflicts, papers: watch.flagged
     },
+    unfinished: { total: unfinished.rows[0]?.total ?? 0, items: unfinished.rows.map(({ total: _total, ...item }) => item) },
     watch: { papers: watch.papers, checkedAt: watch.checkedAt },
     activity
   };
@@ -182,25 +190,3 @@ export async function getMap(workspaceId: string): Promise<{ nodes: unknown[]; e
   return { nodes: nodes.rows, edges: edges.rows.filter((edge) => known.has(edge.from) && known.has(edge.to)) };
 }
 
-// Export --------------------------------------------------------------------------
-
-export async function exportWorkspace(scope: Scope): Promise<Record<string, unknown>> {
-  const db = database();
-  const all = async (sql: string) => (await db.query(sql, [scope.workspaceId])).rows;
-  const data = {
-    format: "labtrace-export-v1",
-    exportedAt: new Date().toISOString(),
-    workspace: (await all("SELECT id, name, created_at FROM workspaces WHERE id = $1"))[0],
-    sources: await all(`SELECT d.id, d.title, d.document_type, d.doi, d.authors, d.published_year, d.venue, d.flag, v.version_number, v.source_file_name, v.sha256, v.byte_size, v.ingested_at,
-      (SELECT json_agg(json_build_object('id', c.id, 'page', c.page_start, 'text', c.content) ORDER BY c.ordinal) FROM document_chunks c WHERE c.document_version_id = v.id) AS passages
-      FROM documents d JOIN document_versions v ON v.document_id = d.id WHERE d.workspace_id = $1 ORDER BY d.created_at, v.version_number`),
-    experiments: await all("SELECT id, title, hypothesis, method_summary, learnings, outcome_status, metrics, environment, tags, parent_experiment_id, created_at, updated_at FROM experiments WHERE workspace_id = $1 ORDER BY created_at"),
-    experimentRevisions: await all("SELECT experiment_id, before, changed, created_at FROM experiment_revisions WHERE workspace_id = $1 ORDER BY id"),
-    findings: await listFindings(scope.workspaceId),
-    answers: await all("SELECT id, question, answer, mode, model, evidence, grounding, receipt_sha256, created_at FROM research_answers WHERE workspace_id = $1 ORDER BY created_at"),
-    map: await getMap(scope.workspaceId),
-    activity: await all("SELECT chain_seq, actor_user_id, action, resource_type, resource_id, metadata, created_at, prev_hash, event_hash FROM audit_events WHERE workspace_id = $1 ORDER BY chain_seq")
-  };
-  await recordActivity(db, scope, "workspace.exported", "workspace", scope.workspaceId);
-  return data;
-}

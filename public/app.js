@@ -1,14 +1,14 @@
 import { answer, ask } from "./js/ask.js";
 import { activity, people, settings } from "./js/account.js";
-import { api, button, empty, go, h, icon, row, glyph, sheet, state, toast, whenSignedOut } from "./js/core.js";
+import { api, button, empty, go, h, icon, pause, row, glyph, sheet, state, toast, whenSignedOut } from "./js/core.js";
 import { experiment, experiments } from "./js/experiments.js";
 import { finding, findings } from "./js/findings.js";
 import { applyField, Noun, noun } from "./js/fields.js";
-import { conflict, home } from "./js/home.js";
+import { conflict, home, START } from "./js/home.js";
 import { kindIcon, linkFor, whereText } from "./js/evidence.js";
 import { library, source } from "./js/library.js";
 import { map } from "./js/map.js";
-import { welcome } from "./js/welcome.js";
+import { setup, welcome } from "./js/welcome.js";
 
 const root = document.getElementById("app");
 const ROUTES = [
@@ -76,7 +76,7 @@ async function render({ keepScroll = false } = {}) {
 
   if (!keepScroll && currentHash) scrollPositions.set(currentHash, scrollY);
   const depth = path.split("/").length;
-  const slow = setTimeout(() => { if (mine === turn) shell.page.replaceChildren(h("div", { class: "spinner", role: "status", "aria-label": "Loading" })); }, 350);
+  const slow = setTimeout(() => { if (mine === turn) shell.page.replaceChildren(h("div", { class: "card skeleton", role: "status", "aria-label": "Loading", style: { marginTop: "60px" } }, [1, 2, 3, 4].map(() => h("div", {}, h("i"), h("i"))))); }, 350);
   let screen;
   try { screen = await match.view(match.found.groups || {}, new URLSearchParams(search)); }
   catch (error) {
@@ -95,7 +95,7 @@ async function render({ keepScroll = false } = {}) {
     h("div", { class: "topbar-side" }, screen.back ? h("a", { class: "bar-button", href: screen.back, "aria-label": "Back" }, icon("back")) : h("a", { class: "bar-button bar-settings", href: "#/settings", "aria-label": "Settings" }, icon("settings"))),
     h("div", { class: "topbar-title", "aria-hidden": "true" }, screen.title),
     h("div", { class: "topbar-side" }, h("button", { class: "bar-button bar-search", type: "button", "aria-label": "Search", onclick: searchSheet }, icon("search")), action && h("button", { class: "bar-button", type: "button", "aria-label": action.label, onclick: () => action.run() }, action.text || icon(action.icon))));
-  const page = h("div", { class: keepScroll ? "" : depth > previousDepth && previousDepth ? "page push" : "page" },
+  const page = h("div", { class: keepScroll ? "" : !previousDepth || depth === previousDepth ? "page" : depth > previousDepth ? "page push" : "page pop" },
     !screen.hideTitle && h("h1", { class: `large-title${screen.small ? " small" : ""}`, style: { marginBottom: screen.small ? "2px" : "14px" } }, screen.title), screen.node);
   shell.page.replaceChildren(page);
   if (!keepScroll) {
@@ -108,42 +108,111 @@ async function render({ keepScroll = false } = {}) {
 
 const onScroll = () => shell?.topbar.classList.toggle("scrolled", scrollY > 34);
 
+const EXPIRED = "labtrace-expired";
+/** The session ran out. The address stays, so signing in again returns to the same page. */
 function signedOut() {
   if (!state.user) return;
-  location.assign("/console/");
+  state.user = null;
+  try { sessionStorage.setItem(EXPIRED, "1"); } catch { /* blocked storage */ }
+  location.reload();
 }
 
-async function enter(joined) {
+async function enter({ joined, fresh } = {}) {
   Object.assign(state, await api.get("/auth/me"));
   applyField();
   shell = null; currentHash = ""; previousDepth = 0;
+  const begin = fresh ? await setup(root) : null;
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
   await render();
   if (joined) toast(`Welcome to ${state.user.workspaceName}`);
+  if (begin) await Promise.resolve(START[begin]()).catch((error) => toast(error.message, true));
+}
+
+/** Waits for the server. Free hosting puts it to sleep, and waking takes up to a minute. */
+async function reach() {
+  const say = (title, text) => root.replaceChildren(h("div", { class: "setup", role: "status", style: { textAlign: "center" } }, h("img", { class: "mark", src: "/console/icon.svg", alt: "", style: { margin: "0 auto 20px", width: "56px", height: "56px" } }), h("h1", {}, title), h("p", { class: "lead" }, text), h("div", { class: "spinner", style: { margin: "0 auto" } })));
+  const waking = setTimeout(() => say("Waking LABTRACE up", "The server rests when nobody is using it. This can take up to a minute."), 2500);
+  try {
+    for (;;) {
+      try { return await api.get("/auth/status"); }
+      catch (error) {
+        if (!error.lost) return null;
+        if (navigator.onLine === false) { clearTimeout(waking); say("You’re offline", "LABTRACE opens by itself once you’re connected."); }
+        await Promise.race([pause(4000), new Promise((resolve) => addEventListener("online", resolve, { once: true }))]);
+      }
+    }
+  } finally { clearTimeout(waking); }
 }
 
 async function start() {
   const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
-  try { state.status = await api.get("/auth/status"); } catch { state.status = null; }
-  const signedIn = state.status && await api.get("/auth/me").catch(() => null);
+  state.status = await reach();
+  try { state.expired = sessionStorage.getItem(EXPIRED) === "1"; sessionStorage.removeItem(EXPIRED); } catch { /* blocked storage */ }
+  // Only a real "not signed in" shows the welcome page; a hiccup must not look like being logged out.
+  const signedIn = state.status && await api.get("/auth/me").catch((error) => { if (error.status === 401) return null; throw error; });
   if (signedIn) {
     Object.assign(state, signedIn);
     if (!invite) return enter();
     history.replaceState(null, "", "#/home");
-    try { await api.post("/auth/invitations/join", { token: invite }); return await enter(true); }
+    try { await api.post("/auth/invitations/join", { token: invite }); return await enter({ joined: true }); }
     catch (error) { await enter(); toast(error.message, true); return; }
   }
-  await welcome(root, { invite, onSignedIn: async (alreadyJoined) => {
-    history.replaceState(null, "", "#/home");
-    if (invite && !alreadyJoined) {
-      try { Object.assign(state, await api.get("/auth/me")); await api.post("/auth/invitations/join", { token: invite }); return enter(true); }
+  await welcome(root, { invite, onSignedIn: async ({ joined, fresh }) => {
+    state.expired = false;
+    // A link to a finding, opened while signed out, still leads to that finding.
+    if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home"); else history.replaceState(null, "");
+    if (invite && !joined) {
+      try { Object.assign(state, await api.get("/auth/me")); await api.post("/auth/invitations/join", { token: invite }); return enter({ joined: true }); }
       catch (error) { await enter(); toast(error.message, true); return; }
     }
-    await enter(alreadyJoined);
+    await enter({ joined, fresh });
   } });
 }
 
+/** Keeps sheets above the on-screen keyboard, which iPhones draw over the page. */
+function followKeyboard() {
+  const view = window.visualViewport;
+  const fit = () => {
+    const covered = view.scale > 1.05 ? 0 : Math.max(0, innerHeight - view.height - view.offsetTop);
+    document.documentElement.style.setProperty("--keyboard", `${covered > 80 ? Math.round(covered) : 0}px`);
+  };
+  view?.addEventListener("resize", fit); view?.addEventListener("scroll", fit);
+  if (!matchMedia("(pointer: coarse)").matches) return;
+  const typing = (event) => document.documentElement.classList.toggle("typing", event.type === "focusin" && event.target.matches("textarea, input:not([type=file])"));
+  addEventListener("focusin", typing); addEventListener("focusout", typing);
+}
+
+function noticeConnection() {
+  let pill = null;
+  const update = () => {
+    if (navigator.onLine !== false) { pill?.remove(); pill = null; return; }
+    if (!state.user || pill) return;
+    pill = h("div", { class: "offline", role: "status" }, "You’re offline. What you write is kept on this device.");
+    document.body.append(pill);
+  };
+  addEventListener("online", update); addEventListener("offline", update);
+}
+
+/** Coming back after a while shows what colleagues did meanwhile, unless that would disturb something. */
+function catchUp() {
+  let left = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { left = Date.now(); return; }
+    const busyHere = document.querySelector("dialog[open]") || [...root.querySelectorAll("input, textarea")].some((box) => box.value);
+    if (state.user && shell && left && Date.now() - left > 5 * 60_000 && !busyHere) void render({ keepScroll: true });
+  });
+}
+
+/** Lets the app itself open from this device. Skipped on localhost, where files change all the time. */
+function keepShell() {
+  if (!("serviceWorker" in navigator) || location.hostname === "localhost") return;
+  const updating = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (updating) toast("LABTRACE was updated", false, { label: "Reload", run: () => location.reload() }); });
+  navigator.serviceWorker.register("/console/sw.js", { scope: "/console/", updateViaCache: "none" }).catch(() => { /* the app works without it */ });
+}
+
 whenSignedOut(signedOut);
+followKeyboard(); noticeConnection(); catchUp(); keepShell();
 addEventListener("hashchange", () => {
   // The phone's back button leaves the screen a sheet belongs to, so the sheet goes too.
   if (state.user) for (const open of document.querySelectorAll("dialog[open]:not(.closing)")) open.dispatchEvent(new Event("cancel", { cancelable: true }));
