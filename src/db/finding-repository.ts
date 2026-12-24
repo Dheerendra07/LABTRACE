@@ -53,7 +53,7 @@ export async function createFinding(scope: Scope, input: {
 }): Promise<{ id: string }> {
   return withTransaction(async (client) => {
     const result = await client.query<{ id: string }>(
-      "INSERT INTO findings (workspace_id, statement, status, source_kind, created_by, id) VALUES ($1,$2,$3,$4,$5,coalesce($6, gen_random_uuid())) ON CONFLICT (id) DO NOTHING RETURNING id",
+      "INSERT INTO findings (workspace_id, statement, status, source_kind, created_by, id) VALUES ($1,$2,$3,$4,$5,coalesce($6, gen_random_uuid())) ON CONFLICT DO NOTHING RETURNING id",
       [scope.workspaceId, input.statement, input.status, input.sourceKind, scope.userId, input.id ?? null]);
     if (!result.rows[0]) return claimedBefore(client, scope, "findings", input.id!);
     const { id } = result.rows[0];
@@ -131,7 +131,7 @@ export async function listFindings(workspaceId: string, onlyId?: string): Promis
     `SELECT f.id, f.statement, f.status, f.source_kind AS "sourceKind", f.created_at AS "createdAt", f.updated_at AS "updatedAt",
             f.reviewed_at AS "reviewedAt", f.evidence_lost_at AS "lostAt", f.revision, u.display_name AS "createdBy"
      FROM findings f LEFT JOIN users u ON u.id = f.created_by
-     WHERE f.workspace_id = $1 AND ($2::uuid IS NULL OR f.id = $2) ORDER BY f.updated_at DESC LIMIT 5000`, [workspaceId, onlyId ?? null]);
+     WHERE f.workspace_id = $1 AND ($2::uuid IS NULL OR f.id = $2) ORDER BY f.updated_at DESC, f.statement LIMIT 5000`, [workspaceId, onlyId ?? null]);
   const ids = findings.rows.map((row) => row.id);
   if (!ids.length) return [];
 
@@ -143,12 +143,12 @@ export async function listFindings(workspaceId: string, onlyId?: string): Promis
        FROM finding_evidence fe JOIN document_chunks c ON c.id = fe.chunk_id JOIN document_versions v ON v.id = c.document_version_id
        JOIN documents d ON d.id = v.document_id
        JOIN LATERAL (SELECT id, version_number, ingested_at FROM document_versions x WHERE x.document_id = d.id ORDER BY version_number DESC LIMIT 1) l ON TRUE
-       WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at, c.ordinal`, [ids]),
+       WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at, d.title, c.ordinal`, [ids]),
     db.query(
       `SELECT fe.finding_id, fe.evidence_role, fe.note, fe.created_at AS linked_at, e.id, e.title, e.outcome_status, e.updated_at,
               e.hypothesis, e.method_summary, e.learnings, e.metrics, e.environment,
               coalesce(e.learnings, e.hypothesis, e.method_summary, '') AS quote
-       FROM finding_experiments fe JOIN experiments e ON e.id = fe.experiment_id WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at`, [ids]),
+       FROM finding_experiments fe JOIN experiments e ON e.id = fe.experiment_id WHERE fe.finding_id = ANY($1::uuid[]) ORDER BY fe.created_at, e.title`, [ids]),
     // The first edit after linking holds what the record said at that moment.
     db.query<{ finding_id: string; experiment_id: string; before: Record<string, unknown> }>(
       `SELECT DISTINCT ON (fe.finding_id, r.experiment_id) fe.finding_id, r.experiment_id, r.before

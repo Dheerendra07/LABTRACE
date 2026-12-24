@@ -44,7 +44,7 @@ export async function createExperiment(scope: Scope, input: ExperimentInput): Pr
     await checkParent(client, scope, input.parentExperimentId);
     const result = await client.query<{ id: string }>(
       `INSERT INTO experiments (workspace_id, title, hypothesis, method_summary, learnings, outcome_status, metrics, environment, tags, parent_experiment_id, is_synthetic, created_by, id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,coalesce($13, gen_random_uuid())) ON CONFLICT (id) DO NOTHING RETURNING id`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,coalesce($13, gen_random_uuid())) ON CONFLICT DO NOTHING RETURNING id`,
       [scope.workspaceId, input.title, input.hypothesis || null, input.methodSummary || null, input.learnings || null, input.outcomeStatus,
         JSON.stringify(input.metrics ?? {}), JSON.stringify(input.environment ?? {}), input.tags ?? [], input.parentExperimentId ?? null,
         input.isSynthetic ?? false, scope.userId, input.id ?? null]);
@@ -108,7 +108,7 @@ export async function listExperiments(workspaceId: string): Promise<unknown[]> {
     `SELECT e.id, e.title, e.outcome_status AS "outcomeStatus", left(e.learnings, 200) AS learnings, e.tags, e.is_synthetic AS "isSynthetic", e.created_at AS "createdAt",
             coalesce(r.repeats, 0) AS repeats
      FROM experiments e LEFT JOIN (SELECT parent_experiment_id, count(*)::int AS repeats FROM experiments WHERE workspace_id = $1 GROUP BY 1) r ON r.parent_experiment_id = e.id
-     WHERE e.workspace_id = $1 ORDER BY e.created_at DESC LIMIT 5000`, [workspaceId]);
+     WHERE e.workspace_id = $1 ORDER BY e.created_at DESC, e.title LIMIT 5000`, [workspaceId]);
   return result.rows;
 }
 

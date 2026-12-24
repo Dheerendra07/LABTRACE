@@ -114,7 +114,7 @@ export async function getOverview(workspaceId: string): Promise<unknown> {
     db.query<{ id: string; title: string; missing: "result" | "lesson"; createdAt: Date; total: number }>(
       `SELECT id, title, CASE WHEN outcome_status = 'not_run' THEN 'result' ELSE 'lesson' END AS missing, created_at AS "createdAt", count(*) OVER ()::int AS total
        FROM experiments WHERE workspace_id = $1 AND ((outcome_status = 'not_run' AND created_at < now() - interval '7 days') OR (outcome_status IN ('failed', 'inconclusive') AND learnings IS NULL))
-       ORDER BY (outcome_status = 'not_run') DESC, created_at LIMIT 3`, [workspaceId])
+       ORDER BY (outcome_status = 'not_run') DESC, created_at, title LIMIT 3`, [workspaceId])
   ]);
   // The most serious reason first: people see one line per finding.
   const reasonFor = ({ evidence, evidenceLost }: (typeof findings)[number]) => {

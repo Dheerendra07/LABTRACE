@@ -24,6 +24,9 @@ const seen = async (person: Person) => {
   const read = async (path: string) => (await person.get(`/research${path}`)).body;
   const [overview, findings, experiments, documents, graph, answers] = await Promise.all([read("/overview"), read("/findings"), read("/experiments"), read("/documents"), read("/graph"), read("/answers")]);
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value, (key, item) => /^(id|.*Id|from|to|createdBy|addedBy|askedBy|by|activity)$/.test(key) ? undefined : item));
+  // Which side of a disagreement comes first depends on ids.
+  for (const item of overview.attention.conflicts) item.sides = [item.left, item.right].sort((a, b) => a.title.localeCompare(b.title));
+  for (const item of overview.attention.conflicts) { delete item.left; delete item.right; }
   return plain({ counts: overview.counts, attention: overview.attention, unfinished: overview.unfinished, findings: findings.findings, experiments: experiments.experiments, documents: documents.documents, labels: graph.edges.map((edge: { label: string }) => edge.label).sort(), answers: answers.answers });
 };
 
@@ -59,6 +62,11 @@ withDatabase("backups", () => {
     const file = files.find((item: { base64: string }) => Buffer.from(item.base64, "base64").toString("latin1").startsWith("%PDF"));
     const back = await newcomer.get(`/research/originals/${reply.body.originals[file.version]}`);
     expect(back.body.equals(Buffer.from(file.base64, "base64"))).toBe(true);
+    // Saying two results can both be right also survives, whichever way round the new ids fall.
+    const [clash] = (await person.get("/research/overview")).body.attention.conflicts;
+    expect((await person.post("/research/conflicts/dismiss", { left: clash.left.id, right: clash.right.id })).status).toBe(200);
+    expect((await send(newcomer, await exported(person))).status).toBe(201);
+    expect((await newcomer.get("/research/overview")).body.attention.conflicts).toEqual([]);
     // The log starts afresh, says where this came from, and doesn't list receipts to readers.
     const { activity } = (await newcomer.get("/research/activity")).body;
     expect(activity[0]).toMatchObject({ action: "workspace.restored", metadata: { from: "Example: naps and memory", findings: 2 } });
