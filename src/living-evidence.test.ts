@@ -1,26 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { databaseConfigured, pool } from "./db/pool";
 import { checkDuePapers } from "./services/paper-watch";
 import { makePdf, pdfForm, Person, startServer } from "./test/client";
+import { forgetAnswers, registry, useFakeRegistry } from "./test/registry";
 
-// Stands in for Crossref and DataCite. Anything else goes to the real network stack.
-const registry = { works: new Map<string, Record<string, unknown>>(), preprints: new Map<string, Record<string, unknown>>(), down: false, asked: [] as string[] };
-const realFetch = globalThis.fetch;
-beforeAll(() => {
-  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
-    const match = /^https:\/\/api\.(crossref|datacite)\.org\/(?:works|dois)\/(.+)$/.exec(url);
-    if (!match) return realFetch(input, init);
-    const doi = decodeURIComponent(match[2]!);
-    registry.asked.push(doi);
-    if (registry.down) return new Response("busy", { status: 503 });
-    const found = match[1] === "crossref" ? registry.works.get(doi) : registry.preprints.get(doi);
-    if (!found) return new Response("Resource not found.", { status: 404 });
-    return Response.json(match[1] === "crossref" ? { message: found } : { data: { attributes: found } });
-  });
-});
-beforeEach(() => { registry.works.clear(); registry.preprints.clear(); registry.down = false; registry.asked = []; });
-afterAll(() => { vi.unstubAllGlobals(); });
+useFakeRegistry();
 
 const DOI = "10.1000/dropout.1";
 const work = (extra: Record<string, unknown> = {}) => ({
@@ -28,7 +12,10 @@ const work = (extra: Record<string, unknown> = {}) => ({
   "container-title": ["Journal of Small Models"], abstract: "<jats:title>Abstract</jats:title><jats:p>Dropout of 0.5 reduced validation loss on a small corpus. Weight decay had no measurable effect.</jats:p>", ...extra
 });
 const update = (type: string, date = [2025, 6, 1]) => ({ type, label: type[0]!.toUpperCase() + type.slice(1).replace(/_/g, " "), DOI: `10.1000/${type}`, updated: { "date-parts": [date] } });
-const aWeekPasses = (person: Person) => pool!.query("UPDATE documents SET registry_checked_at = now() - interval '8 days' WHERE workspace_id = (SELECT workspace_id FROM workspace_members WHERE user_id = $1)", [person.id]);
+const aWeekPasses = async (person: Person) => {
+  await forgetAnswers();
+  await pool!.query("UPDATE documents SET registry_checked_at = now() - interval '8 days' WHERE workspace_id = (SELECT workspace_id FROM workspace_members WHERE user_id = $1)", [person.id]);
+};
 
 let url = ""; let close: () => Promise<void> = async () => undefined;
 beforeAll(async () => { ({ url, close } = await startServer()); });
@@ -162,7 +149,7 @@ withDatabase("bringing work in and taking it out", () => {
     const person = await new Person(url).signUp();
     expect((await person.post("/research/documents/import", { references: `${DOI}\n10.1000/nobody` })).body).toEqual({ added: 1, skipped: 0, unreadable: 1 });
     expect((await person.post("/research/documents/import", { references: "just some words" })).body.error.code).toBe("NO_REFERENCES");
-    expect((await person.post("/research/documents/import", { references: Array.from({ length: 26 }, (_, i) => `10.1000/x${i}`).join("\n") })).body.error.code).toBe("TOO_MANY_LOOKUPS");
+    expect((await person.post("/research/documents/import", { references: Array.from({ length: 121 }, (_, i) => `10.1000/x${i}`).join("\n") })).body.error.code).toBe("TOO_MANY_LOOKUPS");
   });
 
   it("exports a finding with its evidence, its problems and its references", async () => {

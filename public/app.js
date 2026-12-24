@@ -1,6 +1,7 @@
 import { answer, ask } from "./js/ask.js";
 import { activity, people, settings } from "./js/account.js";
 import { api, button, empty, go, h, icon, pause, row, glyph, sheet, state, toast, whenSignedOut } from "./js/core.js";
+import { check, openCheck } from "./js/check.js";
 import { experiment, experiments } from "./js/experiments.js";
 import { finding, findings } from "./js/findings.js";
 import { applyField, Noun, noun } from "./js/fields.js";
@@ -8,6 +9,7 @@ import { conflict, home, START } from "./js/home.js";
 import { kindIcon, linkFor, whereText } from "./js/evidence.js";
 import { library, source } from "./js/library.js";
 import { map } from "./js/map.js";
+import { papers } from "./js/papers.js";
 import { setup, welcome } from "./js/welcome.js";
 
 const root = document.getElementById("app");
@@ -17,11 +19,12 @@ const ROUTES = [
   [/^\/experiments$/, experiments, "experiments"], [/^\/experiments\/(?<id>[\w-]+)$/, experiment, "experiments"],
   [/^\/findings$/, findings, "findings"], [/^\/findings\/(?<id>[\w-]+)$/, finding, "findings"],
   [/^\/conflicts\/(?<left>[\w-]+)\/(?<right>[\w-]+)$/, conflict, "home"],
+  [/^\/check$/, check, "check"], [/^\/check\/papers$/, papers, "check"],
   [/^\/map$/, map, "map"], [/^\/activity$/, activity, "activity"], [/^\/people$/, people, "people"], [/^\/settings$/, settings, "settings"]
 ];
 const ASK = ["ask", "ask", "Ask"];
 const tabs = () => [["home", "home", "Home"], ["library", "library", "Library"], ["experiments", "flask", Noun(2)], ["findings", "finding", "Findings"]];
-const MORE = [["map", "map", "Map"], ["activity", "activity", "Activity"], ["people", "people", "People"], ["settings", "settings", "Settings"]];
+const MORE = [["check", "shield", "Check"], ["map", "map", "Map"], ["activity", "activity", "Activity"], ["people", "people", "People"], ["settings", "settings", "Settings"]];
 
 let shell = null;
 let turn = 0;
@@ -157,7 +160,7 @@ async function start() {
     try { await api.post("/auth/invitations/join", { token: invite }); return await enter({ joined: true }); }
     catch (error) { await enter(); toast(error.message, true); return; }
   }
-  await welcome(root, { invite, onSignedIn: async ({ joined, fresh }) => {
+  const signIn = () => welcome(root, { invite, onSignedIn: async ({ joined, fresh }) => {
     state.expired = false;
     // A link to a finding, opened while signed out, still leads to that finding.
     if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home"); else history.replaceState(null, "");
@@ -167,6 +170,18 @@ async function start() {
     }
     await enter({ joined, fresh });
   } });
+  // Checking references needs no account, so its address opens without one.
+  const arrive = () => {
+    if (state.user) return undefined;
+    if (invite || !location.hash.startsWith("#/check") || location.hash.startsWith("#/check/") || state.expired || history.state?.signing) return signIn();
+    const join = () => { history.pushState({ signing: true }, ""); scrollTo(0, 0); void signIn(); };
+    return openCheck(root, { onJoin: join, onSignIn: join });
+  };
+  addEventListener("popstate", () => {
+    const wanted = /^#\/check(?!\/)/.test(location.hash) && !history.state?.signing;
+    if (!state.user && wanted !== Boolean(document.querySelector(".open-check"))) void arrive();
+  });
+  await arrive();
 }
 
 /** Keeps sheets above the on-screen keyboard, which iPhones draw over the page. */

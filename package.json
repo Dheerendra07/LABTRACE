@@ -1,6 +1,6 @@
 {
   "name": "labtrace",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "A private memory for research: papers, experiments and findings, each traced to its evidence",
   "engines": {

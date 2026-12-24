@@ -63,7 +63,7 @@ function chooseTitle(embedded: unknown, fileName: string): string {
 const MAX_PARALLEL_PARSES = 2;
 let running = 0;
 const queue: Array<() => void> = [];
-async function parseSlot<T>(work: () => Promise<T>): Promise<T> {
+export async function parseSlot<T>(work: () => Promise<T>): Promise<T> {
   if (running >= MAX_PARALLEL_PARSES) {
     if (queue.length >= 10) throw new AppError(503, "BUSY", "Several papers are being read right now. Try again in a minute.");
     await new Promise<void>((resolve) => queue.push(resolve));

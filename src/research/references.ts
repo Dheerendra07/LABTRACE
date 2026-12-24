@@ -23,17 +23,21 @@ export function normaliseDoi(value: string): string | null {
 
 /** DOIs printed in a paper's opening pages, in order. The first is usually its own. */
 export function findDois(text: string): string[] {
-  const found = [...text.matchAll(/10\.\d{4,9}\/[^\s"<>]+/gi)].map(([raw]) => {
+  const found = [...text.matchAll(/10\.\d{4,9}\/[^\s"<>]{1,300}/gi)].map(([raw]) => {
     // Brackets belong to a DOI only when they are balanced: 10.1016/S0140-6736(97)11096-0
     let doi = raw!.replace(/[.,;:]+$/, "");
     while (/[)\]]$/.test(doi) && (doi.match(/[)\]]/g)?.length ?? 0) > (doi.match(/[([]/g)?.length ?? 0)) doi = doi.slice(0, -1).replace(/[.,;:]+$/, "");
     return doi.toLowerCase();
   });
-  const arxiv = [...text.matchAll(/arXiv:\s*(\d{4}\.\d{4,5})/gi)].map((match) => `10.48550/arxiv.${match[1]}`);
+  const arxiv = [...text.matchAll(/(?:arXiv(?:\s+(?:preprint|e-prints?))?[\s:,]{1,3}(?:(?:19|20)\d{2},\s*)?|\babs\/)(\d{4}\.\d{4,5})(?!\d)/gi)].map((match) => `10.48550/arxiv.${match[1]}`);
   return [...new Set([...found, ...arxiv])];
 }
 
-const squash = (text: string) => text.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+export const squash = (text: string) => text.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+const GREEK = Object.fromEntries(Object.entries({ alpha: "α", beta: "βß", gamma: "γ", delta: "δ", epsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", chi: "χ", psi: "ψ", omega: "ω" }).flatMap(([name, letters]) => [...letters].map((letter) => [letter, name])));
+/** A title in the form titles are compared in: letters and digits only, with Greek letters spelled out as some sources do. */
+export const titleKey = (text: string): string => /[α-ωß]/iu.test(text) ? squash(text.normalize("NFKC").toLowerCase().replace(/[α-ωß]/gu, (letter) => GREEK[letter] ?? letter)) : squash(text);
+
 /** Guards against taking a DOI from the reference list: the title must be printed there too. */
 export const titleAppearsIn = (title: string, text: string): boolean => squash(title).length >= 12 && squash(text).includes(squash(title));
 

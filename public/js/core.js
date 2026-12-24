@@ -101,6 +101,22 @@ async function send(method, path, body) {
   throw Object.assign(new ApiError(response.status, payload?.error || (asleep ? { message: "The server is starting up. Try again in a few seconds." } : null)), { lost: asleep });
 }
 const json = (method) => async (path, body) => (await request(method, path, body)).json();
+/** Reads a stream of server-sent events. Stops early once `wanted` says nobody needs it any more. */
+export async function readEvents(response, handle, wanted = () => true) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    if (!wanted()) { void reader.cancel().catch(() => undefined); return; }
+    buffer += value;
+    for (let end; (end = buffer.indexOf("\n\n")) >= 0; buffer = buffer.slice(end + 2)) {
+      const block = buffer.slice(0, end); const event = block.match(/^event: (.*)$/m)?.[1];
+      if (event) handle(event, JSON.parse(block.match(/^data: (.*)$/m)?.[1] || "{}"));
+    }
+  }
+}
+
 export const api = { get: json("GET"), post: json("POST"), patch: json("PATCH"), del: json("DELETE") };
 
 // Feedback -------------------------------------------------------------------

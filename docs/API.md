@@ -25,6 +25,41 @@ Sign-in sets an HttpOnly `labtrace_session` cookie and a readable `labtrace_csrf
 | `POST /invitations/preview`, `/accept`, `/join` | New account, or existing account with the invited email |
 | `POST /bootstrap` | Operator only: claims the default workspace with `LABTRACE_ADMIN_TOKEN` while no accounts exist |
 
+## Reference check: `/check`
+
+| Method and path | Purpose |
+|---|---|
+| `POST /check` | No account. JSON `{ references }` or multipart `file` (PDF, .docx, BibTeX, RIS, text; up to 25 MB). Only from the site itself. 40 an hour per network. |
+| `POST /check/member` | The same, signed in: 60 an hour, and more searches per check. |
+
+Up to 1,500 references. The answer is a stream of Server-Sent Events: `meta` `{ total, found, own, recognised, list }`, then `items` and `progress` as results arrive, then `complete` `{ counts, checkedAt }` or `error`. Each item has a `verdict`:
+
+| Verdict | Meaning |
+|---|---|
+| `retracted`, `concern`, `corrected` | A notice is on record; see `notices` |
+| `clear` | Looked up, nothing on record that day |
+| `compared` | No DOI; its title is not on the Retraction Watch list |
+| `unknown` | The DOI isn't registered |
+| `unmatched` | No DOI, and no paper that fits for certain |
+| `unsearched` | Beyond this check's limit of searches; send it again |
+| `unavailable` | The registry didn't answer |
+
+`matchedBy` is `doi` or `title`. Send `409`/`429`/`503` answers again later.
+
+## Own papers: `/publications`
+
+Personal to the signed-in account, not to a workspace.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` | Your papers, with notices |
+| `POST /orcid` | `{ orcid }`. Reads the public works on that record. |
+| `POST /` | `{ references }`: BibTeX, RIS or DOIs |
+| `PATCH /:id` | `{ reason }`: your own words for the declaration |
+| `DELETE /:id`, `DELETE /` | Remove one; remove all and disconnect ORCID |
+| `POST /seen` | Marks new notices as seen |
+| `GET /declaration?today=YYYY-MM-DD` | A draft covering the last five years |
+
 ## Research: `/research`
 
 | Method and path | Purpose |
@@ -38,9 +73,10 @@ Sign-in sets an HttpOnly `labtrace_session` cookie and a readable `labtrace_csrf
 | `POST /documents/pdf` | Multipart `file`; `documentId` adds a version |
 | `POST /documents/text` | `{ title, content, documentType?, documentId? }` |
 | `POST /documents/doi` | `{ doi }`. Adds a paper from Crossref or DataCite. |
-| `POST /documents/import` | `{ references }`: BibTeX, RIS or DOIs, up to 500 (25 bare DOIs). Returns `{ added, skipped, unreadable }`. |
+| `POST /documents/import` | `{ references }`: BibTeX, RIS or DOIs, up to 500 (120 bare DOIs). Returns `{ added, skipped, unreadable }`. |
 | `PATCH /documents/:id` | `{ title?, doi?, confirmed? }`. `409 DOI_MISMATCH` if the DOI's title isn't in the source; resend with `confirmed: true`. |
 | `POST /documents/:id/acknowledge` | Keeps a flagged paper and takes it off Home |
+| `POST /documents/resting-on` | Which of your findings rest on a paper |
 | `GET /bibliography?format=bib\|ris&finding=` | References as a file, for everything or one finding |
 | `GET /originals/:versionId` | The exact file that was uploaded |
 | `POST /originals/:versionId` | Multipart `file`. Puts an original back after a restore; only the exact same file is accepted. |

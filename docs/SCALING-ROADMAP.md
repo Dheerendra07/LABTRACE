@@ -2,9 +2,9 @@
 
 A green Render liveness check only proves that the Node process is responding. It does not prove authentication, database migrations, Moss inference or document ingestion work.
 
-## Status at version 1.2
+## Status at version 1.3
 
-Done: open accounts with separate workspaces, recovery and deletion, originals kept in the database, migrations on start, operation without Moss, evidence drift, receipts, tamper-evident history, retraction checks, safe concurrent edits, shared rate limits and integration tests for workspace separation.
+Done: open accounts with separate workspaces, recovery and deletion, originals kept in the database, migrations on start, operation without Moss, evidence drift, receipts, tamper-evident history, retraction checks, open reference checks with a local Retraction Watch list, own papers and declarations, safe concurrent edits, shared rate limits and integration tests for workspace separation.
 
 Before relying on a deployment:
 
@@ -12,6 +12,14 @@ Before relying on a deployment:
 - [ ] The database is on a plan that doesn't expire.
 - [ ] A backup has been restored successfully at least once.
 - [ ] If Moss is wanted: credentials are set and the manual smoke workflow passes.
+
+## Next, once researchers ask for it
+
+- Zotero import, sign-in with ORCID, export to Zenodo.
+- University sign-in through INFED/eduGAIN and a view for research offices. Both need an institution as a partner.
+- An email provider, for verified addresses and notices by mail.
+
+PostgreSQL stays. See [Why PostgreSQL](ARCHITECTURE.md#why-postgresql).
 
 ## Phase 1 — Product-quality MVP
 

@@ -347,6 +347,23 @@ dialog { border: 0; padding: 0; color: inherit; background: none; max-width: non
 .scene .thread { stroke-dasharray: 1; stroke-dashoffset: 1; } .seen .scene .thread, .still .scene .thread { stroke-dashoffset: 0; transition: stroke-dashoffset 1.5s cubic-bezier(.5, 0, .2, 1) .15s; }
 .scene .later { opacity: 0; } .seen .scene .later, .still .scene .later { opacity: 1; transition: opacity .5s ease 1.25s; }
 
+/* Checking references ------------------------------------------------------- */
+.check-form { display: grid; gap: 16px; }
+.check-form > .field { margin: 0; }
+.check-head { padding: 4px 4px 22px; }
+.check-head h2 { font-size: 25px; font-weight: 700; letter-spacing: -.02em; line-height: 1.18; text-wrap: balance; }
+.check-head p { color: var(--text-2); font-size: 16px; margin-top: 6px; }
+.check-head .meter { margin-top: 16px; } .check-head .meter i { transition: width .4s ease; }
+.check-join { margin-top: 26px; } .check-join h3 { font-size: 18px; font-weight: 650; } .check-join p { color: var(--text-2); margin: 4px 0 14px; }
+.check-link { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 12px 6px 4px; font-size: 14.5px; font-weight: 500; color: var(--tint); text-align: center; }
+.check-link .icon { width: 18px; height: 18px; }
+.open-check { max-width: 640px; margin: 0 auto; padding: calc(var(--safe-top) + 18px) 18px calc(var(--safe-bottom) + 48px); }
+.open-check header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px; }
+.open-check .brand { padding: 0; color: inherit; font-size: 16px; } .open-check .brand .mark { width: 30px; height: 30px; border-radius: 8px; }
+.open-check .large-title { font-size: clamp(29px, 7.4vw, 38px); line-height: 1.1; letter-spacing: -.03em; text-wrap: balance; padding-bottom: 8px; }
+.draft-text { font-size: 15px; line-height: 1.5; }
+.plain-list { margin: 4px 0 0; padding-left: 18px; } .plain-list li { margin-top: 4px; }
+
 /* Welcome ------------------------------------------------------------------ */
 .welcome { min-height: 100dvh; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 18px) 0 calc(var(--safe-bottom) + 18px); }
 .welcome .brand { padding: 0 24px; font-size: 16px; letter-spacing: .02em; }

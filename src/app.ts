@@ -7,6 +7,8 @@ import { describeError } from "./lib/http";
 import { apiRateLimiter } from "./middleware/rate-limit";
 import { healthRouter } from "./routes/health";
 import { authRouter } from "./routes/auth";
+import { checkRouter } from "./routes/check";
+import { publicationsRouter } from "./routes/publications";
 import { researchRouter } from "./routes/research";
 import { shell, workerScript } from "./services/app-shell";
 import { requestObservabilityMiddleware } from "./middleware/request-observability";
@@ -30,6 +32,7 @@ app.use(cors({ origin: env.CORS_ORIGIN }));
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/", (_req, res) => res.redirect(302, "/console/"));
+app.get("/check", (_req, res) => res.redirect(302, "/console/#/check"));
 app.get("/console/sw.js", (_req, res) => {
   res.setHeader("Cache-Control", "no-cache");
   res.type("text/javascript").send(workerScript);
@@ -43,6 +46,8 @@ app.use("/console", express.static(resolve(process.cwd(), "public"), {
 app.use("/health", healthRouter);
 app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
 app.use("/api/v1/auth", apiRateLimiter, authRouter);
+app.use("/api/v1/check", apiRateLimiter, checkRouter);
+app.use("/api/v1/publications", apiRateLimiter, publicationsRouter);
 app.use("/api/v1/research", apiRateLimiter, researchRouter);
 app.use((_req, res) => {
   res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
