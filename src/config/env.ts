@@ -10,15 +10,17 @@ const schema = z.object({
   MOSS_INDEX_NAME: z.string().min(1).max(80).default("labtrace-research-v1"),
   MOSS_MODEL: z.string().min(1).default("moss/fastlane-1"),
   LABTRACE_ADMIN_TOKEN: z.string().optional(),
-  UPLOAD_DIR: z.string().min(1).default("./storage/uploads"),
   DATABASE_URL: z.string().url().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
   DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
   DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
   DATABASE_POOL_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
-  LABTRACE_WORKSPACE_NAME: z.string().min(1).max(160).default("LABTRACE Research Workspace"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
-  LABTRACE_ALLOW_BOOTSTRAP_TOKEN: z.stringbool().default(false)
+  LABTRACE_ALLOW_BOOTSTRAP_TOKEN: z.stringbool().default(false),
+  /** Anyone can create an account and gets a private workspace of their own. */
+  LABTRACE_OPEN_SIGNUP: z.stringbool().default(true),
+  /** Stored originals per workspace. Keep modest on a small database plan. */
+  LABTRACE_WORKSPACE_STORAGE_MB: z.coerce.number().int().min(1).max(100_000).default(60)
 });
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {

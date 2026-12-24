@@ -14,9 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgresql://labtrace:labtrace_ci_password@localhost:5432/labtrace
-      LABTRACE_WORKSPACE_NAME: LABTRACE CI Workspace
       LABTRACE_ADMIN_TOKEN: ci-test-placeholder-1234567890-abcdefghi
-      LABTRACE_ALLOW_BOOTSTRAP_TOKEN: "true"
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -37,7 +35,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm install
+      - run: npm ci
       - run: npm run build
       - name: Type-check operational scripts
         run: npx tsc --noEmit --target ES2022 --module commonjs --moduleResolution node --strict --esModuleInterop --skipLibCheck --types node scripts/seed-demo-index.ts scripts/seed-demo-workspace.ts scripts/run-retrieval-benchmark.ts scripts/run-moss-smoke-test.ts scripts/run-postgres-rag-benchmark.ts
@@ -48,6 +46,6 @@ jobs:
         run: npm run benchmark:postgres-rag
       - run: npm test
       - name: Check browser JavaScript syntax
-        run: node --check public/app.js
+        run: for file in public/app.js public/js/*.js; do node --check "$file"; done
       - name: Verify dependency audit
         run: npm audit

@@ -1,7 +1,8 @@
 import "dotenv/config";
 import { Pool } from "pg";
 import { performance } from "node:perf_hooks";
-import { retrieveDatabaseEvidence } from "../src/db/research-repository";
+import { searchEvidence } from "../src/db/evidence-store";
+import { pool as appPool } from "../src/db/pool";
 
 interface BenchmarkCase {
   id: string;
@@ -123,9 +124,9 @@ async function main(): Promise<void> {
     for (const item of cases) {
       const expectedIds = await resolveExpectedIds(pool, workspaceId, item);
       const started = performance.now();
-      const retrieved = await retrieveDatabaseEvidence(item.query, 20);
+      const retrieved = await searchEvidence(workspaceId, item.query, 20);
       const latencyMs = performance.now() - started;
-      const ranked = [...retrieved].sort((a, b) => b.score - a.score);
+      const ranked = retrieved;
       const ids = ranked.map((record) => record.id);
       const expectedSet = new Set(expectedIds);
       const topK = ids.slice(0, TOP_K);
@@ -147,7 +148,7 @@ async function main(): Promise<void> {
         recallAt5: round(metric.recallAt5),
         reciprocalRank: round(metric.reciprocalRank),
         latencyMs: round(latencyMs),
-        recordTypes: [...new Set(ranked.slice(0, TOP_K).map((record) => record.metadata.source_type))]
+        recordTypes: [...new Set(ranked.slice(0, TOP_K).map((record) => record.sourceType))]
       }));
     }
 
@@ -160,7 +161,7 @@ async function main(): Promise<void> {
       workspace: "default",
       questions: count,
       corpus: "seed:db-demo (synthetic only)",
-      retrieval: "PostgreSQL GIN-indexed full-text search over experiment records and research entities",
+      retrieval: "PostgreSQL full-text search ranked by distinctive-word coverage, over all record types",
       topK: TOP_K,
       meanRecallAt5: round(metrics.reduce((sum, value) => sum + value.recallAt5, 0) / count),
       meanReciprocalRank: round(metrics.reduce((sum, value) => sum + value.reciprocalRank, 0) / count),
@@ -173,6 +174,7 @@ async function main(): Promise<void> {
     }
   } finally {
     await pool.end();
+    await appPool?.end();
   }
 }
 

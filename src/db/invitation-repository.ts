@@ -1,6 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
-import type { IssuedSession, WorkspaceRole } from "./auth-repository";
-import { requireDatabase, withTransaction } from "./pool";
+import { randomBytes } from "node:crypto";
+import { AppError } from "../lib/http";
+import { sha256 } from "../lib/text";
+import { createAccountInWorkspace, type IssuedSession, type WorkspaceRole } from "./auth-repository";
+import { database, recordActivity, withTransaction, type Db } from "./pool";
 
 export type InvitationRole = "admin" | "researcher" | "viewer";
 
@@ -28,8 +30,6 @@ export interface WorkspaceInvitationSummary {
   expiresAt: string;
 }
 
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-
 export async function createWorkspaceInvitation(input: {
   workspaceId: string;
   actorUserId: string;
@@ -48,7 +48,7 @@ export async function createWorkspaceInvitation(input: {
       [email, input.workspaceId]
     );
     if (existing.rows[0]) {
-      throw new Error("This email already has a workspace account. Change the member role instead.");
+      throw new AppError(409, "ALREADY_MEMBER", "This person is already a member. Change their role instead.");
     }
 
     await client.query(
@@ -85,102 +85,84 @@ export async function createWorkspaceInvitation(input: {
   });
 }
 
-export async function previewWorkspaceInvitation(token: string): Promise<{
+interface PendingInvitation {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
   email: string;
   role: InvitationRole;
-  expiresAt: string;
-} | null> {
-  const db = await requireDatabase();
-  const result = await db.query<{ email: string; role: InvitationRole; expires_at: Date }>(
-    `SELECT i.email, i.role, i.expires_at
-     FROM workspace_invitations i
-     JOIN workspaces w ON w.id = i.workspace_id
-     WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
-       AND i.expires_at > now() AND w.is_default = TRUE
-     LIMIT 1`,
-    [sha256(token)]
-  );
-  const row = result.rows[0];
-  return row ? { email: row.email, role: row.role, expiresAt: row.expires_at.toISOString() } : null;
+  expiresAt: Date;
+  invitedBy: string;
+  accountExists: boolean;
 }
 
+async function findPending(db: Db, token: string, lock = false): Promise<PendingInvitation | null> {
+  const result = await db.query<PendingInvitation>(
+    `SELECT i.id, i.workspace_id AS "workspaceId", w.name AS "workspaceName", i.email, i.role, i.expires_at AS "expiresAt",
+            inviter.display_name AS "invitedBy",
+            EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(i.email)) AS "accountExists"
+     FROM workspace_invitations i
+     JOIN workspaces w ON w.id = i.workspace_id
+     JOIN users inviter ON inviter.id = i.created_by
+     WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+     ${lock ? "FOR UPDATE OF i" : ""}`,
+    [sha256(token)]
+  );
+  return result.rows[0] ?? null;
+}
+
+const invitationGone = () => new AppError(409, "INVITATION_UNAVAILABLE", "This invitation is invalid, expired or already used.");
+
+export async function previewWorkspaceInvitation(token: string): Promise<Omit<PendingInvitation, "id" | "workspaceId"> | null> {
+  const found = await findPending(database(), token);
+  if (!found) return null;
+  const { id: _id, workspaceId: _workspaceId, ...preview } = found;
+  return preview;
+}
+
+async function markAccepted(db: Db, invite: PendingInvitation, userId: string): Promise<void> {
+  await db.query("UPDATE workspace_invitations SET accepted_at = now(), accepted_by = $2 WHERE id = $1", [invite.id, userId]);
+  await recordActivity(db, { workspaceId: invite.workspaceId, userId }, "member.joined", "user", userId, { invitationId: invite.id, role: invite.role });
+}
+
+/** For someone new: creates the account directly inside the inviting workspace. */
 export async function acceptWorkspaceInvitation(input: {
-  token: string;
-  displayName: string;
-  passwordHash: string;
-}): Promise<IssuedSession> {
-  const tokens = {
-    sessionToken: randomBytes(32).toString("base64url"),
-    csrfToken: randomBytes(32).toString("base64url")
-  };
-
+  token: string; displayName: string; passwordHash: string; deviceLabel: string | null;
+}): Promise<IssuedSession & { recoveryCode: string }> {
   return withTransaction(async (client) => {
-    const found = await client.query<{
-      id: string; workspace_id: string; email: string; role: InvitationRole;
-    }>(
-      `SELECT i.id, i.workspace_id, i.email, i.role
-       FROM workspace_invitations i
-       JOIN workspaces w ON w.id = i.workspace_id
-       WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
-         AND i.expires_at > now() AND w.is_default = TRUE
-       FOR UPDATE OF i`,
-      [sha256(input.token)]
-    );
-    const invite = found.rows[0];
-    if (!invite) throw new Error("This invitation link is invalid, expired, or already used.");
+    const invite = await findPending(client, input.token, true);
+    if (!invite) throw invitationGone();
+    if (invite.accountExists) throw new AppError(409, "ACCOUNT_EXISTS", "You already have an account. Sign in, then open this link again.");
+    const issued = await createAccountInWorkspace(client, { ...input, email: invite.email, workspaceId: invite.workspaceId, role: invite.role });
+    await markAccepted(client, invite, issued.user.id);
+    return issued;
+  });
+}
 
-    const existing = await client.query(
-      "SELECT id FROM users WHERE lower(email) = lower($1) LIMIT 1",
-      [invite.email]
-    );
-    if (existing.rows[0]) {
-      throw new Error("An account already exists for this email. Ask the workspace owner to update its membership.");
+/** For someone already signed in with the invited email. */
+export async function joinWorkspace(input: { token: string; userId: string; email: string; sessionId: string }): Promise<string> {
+  return withTransaction(async (client) => {
+    const invite = await findPending(client, input.token, true);
+    if (!invite) throw invitationGone();
+    if (invite.email.toLowerCase() !== input.email.toLowerCase()) {
+      throw new AppError(403, "INVITATION_FOR_ANOTHER_EMAIL", `This invitation is for ${invite.email}. Sign in with that account to accept it.`);
     }
-
-    const created = await client.query<{ id: string; email: string; display_name: string }>(
-      `INSERT INTO users (email, display_name, password_hash)
-       VALUES (lower($1), $2, $3) RETURNING id, email, display_name`,
-      [invite.email, input.displayName, input.passwordHash]
-    );
-    const user = created.rows[0];
-    if (!user) throw new Error("Unable to create the invited account.");
-
     await client.query(
-      "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)",
-      [invite.workspace_id, user.id, invite.role]
+      "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      [invite.workspaceId, input.userId, invite.role]
     );
-    const session = await client.query<{ expires_at: Date }>(
-      `INSERT INTO user_sessions (user_id, token_hash, csrf_hash, expires_at)
-       VALUES ($1, $2, $3, now() + interval '7 days') RETURNING expires_at`,
-      [user.id, sha256(tokens.sessionToken), sha256(tokens.csrfToken)]
-    );
-    const row = session.rows[0];
-    if (!row) throw new Error("Unable to create collaborator session.");
-
-    await client.query(
-      "UPDATE workspace_invitations SET accepted_at = now(), accepted_by = $2 WHERE id = $1",
-      [invite.id, user.id]
-    );
-    await client.query(
-      `INSERT INTO audit_events (workspace_id, actor_user_id, action, resource_type, resource_id, metadata)
-       VALUES ($1, $2, 'member.joined', 'user', $2, $3::jsonb)`,
-      [invite.workspace_id, user.id, JSON.stringify({ invitationId: invite.id, role: invite.role })]
-    );
-
-    return {
-      ...tokens,
-      user: { id: user.id, email: user.email, displayName: user.display_name, role: invite.role },
-      expiresAt: row.expires_at.toISOString()
-    };
+    await client.query("UPDATE user_sessions SET workspace_id = $2 WHERE id = $1", [input.sessionId, invite.workspaceId]);
+    await markAccepted(client, invite, input.userId);
+    return invite.workspaceName;
   });
 }
 
 export async function listWorkspaceMembers(workspaceId: string): Promise<WorkspaceMemberSummary[]> {
-  const db = await requireDatabase();
+  const db = database();
   const result = await db.query<{
     id: string; email: string; display_name: string; role: WorkspaceRole; created_at: Date;
   }>(
-    `SELECT u.id, u.email, u.display_name, wm.role, u.created_at
+    `SELECT u.id, u.email, u.display_name, wm.role, wm.created_at
      FROM workspace_members wm JOIN users u ON u.id = wm.user_id
      WHERE wm.workspace_id = $1 AND u.is_active = TRUE
      ORDER BY CASE wm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'researcher' THEN 2 ELSE 3 END,
@@ -194,7 +176,7 @@ export async function listWorkspaceMembers(workspaceId: string): Promise<Workspa
 }
 
 export async function listWorkspaceInvitations(workspaceId: string): Promise<WorkspaceInvitationSummary[]> {
-  const db = await requireDatabase();
+  const db = database();
   const result = await db.query<{
     id: string; email: string; role: InvitationRole; created_at: Date; expires_at: Date;
   }>(

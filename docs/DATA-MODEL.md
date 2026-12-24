@@ -10,12 +10,14 @@ The initial schema lives in `database/migrations/001_initial_schema.sql`.
 - Finding and finding evidence: claim status plus explicit supporting, contradicting or contextual passages.
 - Experiment: structured outcomes, including failed and inconclusive runs; synthetic demo data is explicitly labelled. Experiments participate in PostgreSQL full-text RAG.
 - Finding: a researcher-assessed statement with an explicit status and evidence links; findings also participate in PostgreSQL full-text RAG.
-- Audit event: append-oriented record of important user actions.
+- Source file: the original upload, byte for byte, one per document version.
+- Answer: a saved question and answer with its evidence snapshot and receipt.
+- Audit event: hash-chained record of important user actions.
 
 ## Retrieval invariants
 1. Moss and PostgreSQL retrieval are combined by Reciprocal Rank Fusion rather than comparing raw scores from different systems.
 2. PostgreSQL-returned source chunks, experiments and findings are reloaded from canonical rows and compared with their canonical text before answer generation.
-3. Unregistered or checksum-mismatched passages are discarded; only explicit synthetic records may bypass a source row.
+3. Search providers return ids only. Ids without a row in the same workspace are discarded, with no exceptions.
 4. When Moss inference is unavailable, the API may return verified retrieval results but must not imply an AI synthesis was generated.
 
 ## Required application invariants
@@ -27,5 +29,7 @@ The initial schema lives in `database/migrations/001_initial_schema.sql`.
 6. Model-generated relations/findings remain proposed until validated or accepted by a user.
 7. Audit metadata must not contain document bodies, secrets or credentials.
 
-## Migration note
+## Embeddings
+The `embedding` column is reserved and not filled yet; semantic search currently uses Moss.
+
 The current embedding column is `vector(1536)` for the first planned embedding profile. Confirm the selected embedding model's output dimension before applying this migration to a production database. If dimensions differ, change the migration before first deployment; do not silently truncate vectors.

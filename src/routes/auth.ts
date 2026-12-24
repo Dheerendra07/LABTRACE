@@ -1,333 +1,251 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { env } from "../config/env";
-import { bootstrapFirstOwner, createUserSession, getUserByEmail, hasUsers, revokeSession } from "../db/auth-repository";
-import { acceptWorkspaceInvitation, createWorkspaceInvitation, listWorkspaceInvitations, listWorkspaceMembers, previewWorkspaceInvitation, revokeWorkspaceInvitation, updateWorkspaceMemberRole } from "../db/invitation-repository";
-import { authRateLimiter, invitationRateLimiter } from "../middleware/rate-limit";
-import { hashPassword, verifyPassword } from "../auth/password";
 import {
-  CSRF_COOKIE,
-  getCookieValue,
-  isSameOrigin,
-  requireAdminToken,
-  requireAdminOrOwnerRole,
-  requireOwnerRole,
-  requireSession,
-  type LabtracePrincipal,
-  SESSION_COOKIE
+  addWorkspace, bootstrapFirstOwner, changePassword, completeLogin, createAccount, deleteAccount, findLogin, getPasswordHash,
+  hasUsers, listSessions, listWorkspaces, recordFailedLogin, recoverAccount, removeMember, renameUser, renameWorkspace,
+  revokeSession, revokeSessionById, rotateRecoveryCode, switchWorkspace, type IssuedSession
+} from "../db/auth-repository";
+import {
+  acceptWorkspaceInvitation, createWorkspaceInvitation, joinWorkspace, listWorkspaceInvitations, listWorkspaceMembers,
+  previewWorkspaceInvitation, revokeWorkspaceInvitation, updateWorkspaceMemberRole
+} from "../db/invitation-repository";
+import { authRateLimiter, invitationRateLimiter, signupRateLimiter } from "../middleware/rate-limit";
+import { hashPassword, verifyPassword } from "../auth/password";
+import { AppError, notFound, parse, route, uuidParam } from "../lib/http";
+import {
+  CSRF_COOKIE, getCookieValue, isSameOrigin, personOf, principalOf, requireAdminOrOwnerRole, requireAdminToken,
+  requireOwnerRole, requireSession, SESSION_COOKIE
 } from "../middleware/auth";
 
 export const authRouter = Router();
 
-const credentialsSchema = z.object({
-  email: z.string().trim().email().max(254),
-  password: z.string().min(12).max(128)
-}).strict();
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+const email = z.string().trim().toLowerCase().email("Enter a valid email address.").max(254);
+const password = z.string().min(12, "Use at least 12 characters.").max(128);
+const displayName = z.string().trim().min(2, "Enter your name.").max(100);
+const workspaceName = z.string().trim().min(2).max(160);
+const inviteToken = z.string().min(32).max(128);
+const memberRole = z.enum(["admin", "researcher", "viewer"]);
 
-const bootstrapSchema = credentialsSchema.extend({
-  displayName: z.string().trim().min(2).max(100)
-}).strict();
+const cookieOptions = (req: Request) => ({ secure: req.secure, sameSite: "strict" as const, path: "/" });
 
-const secureCookies = (req: Request) => req.secure;
-const cookieOptions = (req: Request) => ({
-  secure: secureCookies(req),
-  sameSite: "strict" as const,
-  path: "/"
-});
-
-function setSessionCookies(req: Request, res: Response, issued: {
-  sessionToken: string;
-  csrfToken: string;
-}): void {
-  res.cookie(SESSION_COOKIE, issued.sessionToken, {
-    ...cookieOptions(req),
-    httpOnly: true,
-    maxAge: 7 * 24 * 60 * 60 * 1000
-  });
-  res.cookie(CSRF_COOKIE, issued.csrfToken, {
-    ...cookieOptions(req),
-    httpOnly: false,
-    maxAge: 7 * 24 * 60 * 60 * 1000
+function sendSession(req: Request, res: Response, status: number, issued: IssuedSession & { recoveryCode?: string }): void {
+  res.cookie(SESSION_COOKIE, issued.sessionToken, { ...cookieOptions(req), httpOnly: true, maxAge: SESSION_MS });
+  res.cookie(CSRF_COOKIE, issued.csrfToken, { ...cookieOptions(req), httpOnly: false, maxAge: SESSION_MS });
+  res.status(status).json({
+    user: issued.user, expiresAt: issued.expiresAt,
+    ...(issued.recoveryCode ? { recoveryCode: issued.recoveryCode } : {})
   });
 }
 
-function clearSessionCookies(req: Request, res: Response): void {
+function clearSession(req: Request, res: Response): void {
   res.clearCookie(SESSION_COOKIE, { ...cookieOptions(req), httpOnly: true });
-  res.clearCookie(CSRF_COOKIE, { ...cookieOptions(req), httpOnly: false });
+  res.clearCookie(CSRF_COOKIE, cookieOptions(req));
 }
 
-function validateSameOrigin(req: Request, res: Response): boolean {
-  if (isSameOrigin(req)) return true;
-  res.status(403).json({
-    error: { code: "CROSS_ORIGIN_REQUEST", message: "Cross-origin authentication requests are not allowed." }
-  });
-  return false;
+function sameOrigin(req: Request, _res: Response, next: NextFunction): void {
+  next(isSameOrigin(req) ? undefined : new AppError(403, "CROSS_ORIGIN_REQUEST", "Cross-origin requests are not allowed."));
 }
 
-authRouter.get("/status", async (_req, res) => {
-  try {
-    const bootstrapRequired = !(await hasUsers());
-    res.json({
-      bootstrapRequired,
-      sessionDays: 7,
-      passwordMinimumLength: 12
-    });
-  } catch {
-    res.status(503).json({
-      error: { code: "AUTH_STATUS_UNAVAILABLE", message: "Authentication database is not ready." }
-    });
+/** A readable name for the "signed-in devices" list, not a fingerprint. */
+export function deviceLabel(req: Request): string {
+  const agent = req.header("user-agent") ?? "";
+  const system = /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) ? "iPad" : /Android/.test(agent) ? "Android"
+    : /Mac OS X/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : "Unknown device";
+  const browser = /Edg\//.test(agent) ? "Edge" : /Firefox\/|FxiOS/.test(agent) ? "Firefox" : /Chrome\/|CriOS/.test(agent) ? "Chrome"
+    : /Safari\//.test(agent) ? "Safari" : "";
+  return browser ? `${browser} on ${system}` : system;
+}
+
+/** Rejects passwords that are long but trivially guessable. */
+function checkPasswordStrength(candidate: string, ...personal: string[]): void {
+  const lower = candidate.toLowerCase();
+  const guessable = new Set(lower).size < 5
+    || /^(?:password|qwerty|letmein|123456|abcdef|labtrace)[\d\W_a-z]{0,6}$/.test(lower)
+    || personal.some((value) => value.length >= 4 && lower.replace(value.toLowerCase(), "").length < 6);
+  if (guessable) throw new AppError(400, "WEAK_PASSWORD", "That password is easy to guess. Try a few unrelated words.");
+}
+
+authRouter.get("/status", route(async (_req, res) => {
+  res.json({ bootstrapRequired: !(await hasUsers()), signupOpen: env.LABTRACE_OPEN_SIGNUP, sessionDays: 7, passwordMinimumLength: 12 });
+}));
+
+authRouter.post("/signup", sameOrigin, signupRateLimiter, route(async (req, res) => {
+  if (!env.LABTRACE_OPEN_SIGNUP) throw new AppError(403, "SIGNUP_CLOSED", "New accounts are by invitation only on this server.");
+  const input = parse(z.object({ email, password, displayName, workspaceName: workspaceName.optional() }).strict(), req.body);
+  checkPasswordStrength(input.password, input.email, input.email.split("@")[0]!, input.displayName);
+  sendSession(req, res, 201, await createAccount({ ...input, passwordHash: await hashPassword(input.password), deviceLabel: deviceLabel(req) }));
+}));
+
+authRouter.post("/bootstrap", authRateLimiter, requireAdminToken, route(async (req, res) => {
+  const input = parse(z.object({ email, password, displayName }).strict(), req.body);
+  sendSession(req, res, 201, await bootstrapFirstOwner({ ...input, passwordHash: await hashPassword(input.password), deviceLabel: deviceLabel(req) }));
+}));
+
+// Checked when the email is unknown, so response time does not reveal accounts.
+const decoyHash = hashPassword("a decoy password nobody uses");
+
+authRouter.post("/login", sameOrigin, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ email, password: z.string().min(1, "Enter your password.").max(128) }).strict(), req.body);
+  const user = await findLogin(input.email);
+  if (user?.locked) throw new AppError(429, "ACCOUNT_LOCKED", "Too many wrong passwords. Try again in 10 minutes or use your recovery code.");
+  const valid = await verifyPassword(input.password, user?.passwordHash ?? await decoyHash);
+  if (!user || !valid) {
+    if (user) await recordFailedLogin(user.id);
+    throw new AppError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
   }
-});
+  sendSession(req, res, 200, await completeLogin(user.id, deviceLabel(req)));
+}));
 
-authRouter.post("/bootstrap", authRateLimiter, requireAdminToken, async (req, res) => {
-  const parsed = bootstrapSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({
-      error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid owner account details." }
-    });
-    return;
+authRouter.post("/recover", sameOrigin, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ email, recoveryCode: z.string().min(16).max(64), newPassword: password }).strict(), req.body);
+  checkPasswordStrength(input.newPassword, input.email, input.email.split("@")[0]!);
+  sendSession(req, res, 200, await recoverAccount({ ...input, passwordHash: await hashPassword(input.newPassword), deviceLabel: deviceLabel(req) }));
+}));
+
+authRouter.get("/me", requireSession, route(async (_req, res) => {
+  const { userId, sessionId: _sessionId, ...user } = principalOf(res);
+  res.json({ authenticated: true, user: { id: userId, ...user }, workspaces: userId ? await listWorkspaces(userId) : [] });
+}));
+
+authRouter.patch("/me", requireSession, route(async (req, res) => {
+  const input = parse(z.object({ displayName }).strict(), req.body);
+  await renameUser(personOf(res).userId, input.displayName);
+  res.json({ status: "updated" });
+}));
+
+async function confirmPassword(res: Response, candidate: string): Promise<string> {
+  const { userId } = personOf(res);
+  if (!(await verifyPassword(candidate, await getPasswordHash(userId)))) {
+    throw new AppError(403, "WRONG_PASSWORD", "Your current password is not correct.");
   }
+  return userId;
+}
 
-  try {
-    const issued = await bootstrapFirstOwner({
-      email: parsed.data.email.toLowerCase(),
-      displayName: parsed.data.displayName,
-      passwordHash: await hashPassword(parsed.data.password)
-    });
-    setSessionCookies(req, res, issued);
-    res.status(201).json({
-      status: "owner_created",
-      user: issued.user,
-      expiresAt: issued.expiresAt
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Owner bootstrap failed.";
-    const closed = /already complete/i.test(message);
-    res.status(closed ? 409 : 503).json({
-      error: {
-        code: closed ? "BOOTSTRAP_CLOSED" : "BOOTSTRAP_FAILED",
-        message: closed ? "Owner bootstrap is already complete. Sign in instead." : message
-      }
-    });
-  }
-});
+authRouter.post("/password", requireSession, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ currentPassword: z.string().max(128), newPassword: password }).strict(), req.body);
+  const userId = await confirmPassword(res, input.currentPassword);
+  checkPasswordStrength(input.newPassword, principalOf(res).email);
+  await changePassword(userId, principalOf(res).sessionId, await hashPassword(input.newPassword));
+  res.json({ status: "updated" });
+}));
 
-authRouter.post("/login", authRateLimiter, async (req, res) => {
-  if (!validateSameOrigin(req, res)) return;
-  const parsed = credentialsSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({
-      error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid login details." }
-    });
-    return;
-  }
+authRouter.post("/recovery-code", requireSession, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ currentPassword: z.string().max(128) }).strict(), req.body);
+  res.json({ recoveryCode: await rotateRecoveryCode(await confirmPassword(res, input.currentPassword)) });
+}));
 
-  try {
-    const user = await getUserByEmail(parsed.data.email.toLowerCase());
-    const verified = user ? await verifyPassword(parsed.data.password, user.passwordHash) : false;
-    if (!user || !verified) {
-      res.status(401).json({
-        error: { code: "INVALID_CREDENTIALS", message: "Email or password is incorrect." }
-      });
-      return;
-    }
+authRouter.post("/account/delete", requireSession, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ currentPassword: z.string().max(128) }).strict(), req.body);
+  await deleteAccount(await confirmPassword(res, input.currentPassword));
+  clearSession(req, res);
+  res.json({ status: "deleted" });
+}));
 
-    const issued = await createUserSession(user);
-    setSessionCookies(req, res, issued);
-    res.json({ status: "signed_in", user: issued.user, expiresAt: issued.expiresAt });
-  } catch {
-    res.status(503).json({
-      error: { code: "LOGIN_UNAVAILABLE", message: "Sign-in is temporarily unavailable." }
-    });
-  }
-});
+authRouter.get("/sessions", requireSession, route(async (_req, res) => {
+  const person = personOf(res);
+  res.json({ sessions: await listSessions(person.userId, person.sessionId) });
+}));
 
-authRouter.get("/me", requireSession, (_req, res) => {
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-  res.json({
-    authenticated: true,
-    user: {
-      id: principal.userId,
-      email: principal.email,
-      displayName: principal.displayName,
-      role: principal.role,
-      workspaceId: principal.workspaceId
-    }
+authRouter.delete("/sessions/:sessionId", requireSession, route(async (req, res) => {
+  if (!(await revokeSessionById(personOf(res).userId, uuidParam(req, "sessionId", "That device")))) throw notFound("That device");
+  res.json({ status: "revoked" });
+}));
+
+authRouter.post("/logout", requireSession, route(async (req, res) => {
+  const token = getCookieValue(req, SESSION_COOKIE);
+  if (token) await revokeSession(token);
+  clearSession(req, res);
+  res.json({ status: "signed_out" });
+}));
+
+// Workspaces -----------------------------------------------------------------
+
+authRouter.post("/workspaces", requireSession, route(async (req, res) => {
+  const input = parse(z.object({ name: workspaceName }).strict(), req.body);
+  const person = personOf(res);
+  res.status(201).json({ id: await addWorkspace(person.sessionId, person.userId, input.name) });
+}));
+
+authRouter.post("/workspaces/:workspaceId/open", requireSession, route(async (req, res) => {
+  const person = personOf(res);
+  await switchWorkspace(person.sessionId, person.userId, uuidParam(req, "workspaceId", "That workspace"));
+  res.json({ status: "opened" });
+}));
+
+authRouter.patch("/workspace", requireSession, requireOwnerRole, route(async (req, res) => {
+  const input = parse(z.object({ name: workspaceName }).strict(), req.body);
+  const person = personOf(res);
+  await renameWorkspace(person.workspaceId, person.userId, input.name);
+  res.json({ status: "updated" });
+}));
+
+// People ---------------------------------------------------------------------
+
+authRouter.get("/members", requireSession, route(async (_req, res) => {
+  res.json({ members: await listWorkspaceMembers(principalOf(res).workspaceId) });
+}));
+
+authRouter.patch("/members/:userId/role", requireSession, requireOwnerRole, route(async (req, res) => {
+  const { role } = parse(z.object({ role: memberRole }).strict(), req.body);
+  const person = personOf(res);
+  const updated = await updateWorkspaceMemberRole({
+    userId: uuidParam(req, "userId", "That person"), workspaceId: person.workspaceId, role, actorUserId: person.userId
   });
-});
+  if (!updated) throw notFound("That person");
+  res.json({ status: "updated" });
+}));
 
-authRouter.post("/logout", requireSession, async (req, res) => {
-  try {
-    const sessionToken = getCookieValue(req, SESSION_COOKIE);
-    if (sessionToken) await revokeSession(sessionToken);
-    clearSessionCookies(req, res);
-    res.json({ status: "signed_out" });
-  } catch {
-    res.status(503).json({
-      error: { code: "LOGOUT_UNAVAILABLE", message: "Unable to revoke the session. Retry shortly." }
-    });
+authRouter.delete("/members/:userId", requireSession, route(async (req, res) => {
+  const person = personOf(res);
+  const target = uuidParam(req, "userId", "That person");
+  if (target !== person.userId && person.role !== "owner") {
+    throw new AppError(403, "OWNER_ROLE_REQUIRED", "Only the workspace owner can remove people.");
   }
-});
+  await removeMember(person.workspaceId, target, person.userId);
+  res.json({ status: "removed" });
+}));
 
+authRouter.get("/invitations", requireSession, requireAdminOrOwnerRole, route(async (_req, res) => {
+  res.json({ invitations: await listWorkspaceInvitations(principalOf(res).workspaceId) });
+}));
 
-const invitationCreateSchema = z.object({
-  email: z.string().trim().email().max(254),
-  role: z.enum(["admin", "researcher", "viewer"])
-}).strict();
+authRouter.post("/invitations", requireSession, requireAdminOrOwnerRole, invitationRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ email, role: memberRole }).strict(), req.body);
+  const person = personOf(res);
+  if (input.role === "admin" && person.role !== "owner") {
+    throw new AppError(403, "OWNER_ROLE_REQUIRED", "Only the workspace owner can invite an admin.");
+  }
+  const invitation = await createWorkspaceInvitation({ ...input, workspaceId: person.workspaceId, actorUserId: person.userId });
+  res.status(201).json({ status: "created", invitation, delivery: "manual_link" });
+}));
 
-const invitationAcceptSchema = z.object({
-  token: z.string().min(32).max(128),
-  displayName: z.string().trim().min(2).max(100),
-  password: z.string().min(12).max(128)
-}).strict();
+authRouter.post("/invitations/preview", sameOrigin, authRateLimiter, route(async (req, res) => {
+  const invitation = await previewWorkspaceInvitation(parse(z.object({ token: inviteToken }).strict(), req.body).token);
+  if (!invitation) throw new AppError(404, "INVITATION_INVALID", "This invitation is invalid, expired or already used.");
+  res.json({ invitation });
+}));
 
-const invitationTokenSchema = z.object({
-  token: z.string().min(32).max(128)
-}).strict();
+authRouter.post("/invitations/accept", sameOrigin, authRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({ token: inviteToken, displayName, password }).strict(), req.body);
+  checkPasswordStrength(input.password, input.displayName);
+  sendSession(req, res, 201, await acceptWorkspaceInvitation({
+    ...input, passwordHash: await hashPassword(input.password), deviceLabel: deviceLabel(req)
+  }));
+}));
 
-const memberRoleSchema = z.object({
-  role: z.enum(["admin", "researcher", "viewer"])
-}).strict();
+authRouter.post("/invitations/join", requireSession, route(async (req, res) => {
+  const { token } = parse(z.object({ token: inviteToken }).strict(), req.body);
+  const person = personOf(res);
+  res.json({ workspaceName: await joinWorkspace({ token, userId: person.userId, email: person.email, sessionId: person.sessionId }) });
+}));
 
-authRouter.get("/members", requireSession, requireAdminOrOwnerRole, async (_req, res) => {
-  try {
-    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    res.json({ members: await listWorkspaceMembers(principal.workspaceId) });
-  } catch {
-    res.status(503).json({ error: { code: "MEMBERS_UNAVAILABLE", message: "Workspace members could not be loaded." } });
-  }
-});
-
-authRouter.get("/invitations", requireSession, requireAdminOrOwnerRole, async (_req, res) => {
-  try {
-    const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-    res.json({ invitations: await listWorkspaceInvitations(principal.workspaceId) });
-  } catch {
-    res.status(503).json({ error: { code: "INVITATIONS_UNAVAILABLE", message: "Workspace invitations could not be loaded." } });
-  }
-});
-
-authRouter.post("/invitations", requireSession, requireAdminOrOwnerRole, invitationRateLimiter, async (req, res) => {
-  const parsed = invitationCreateSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid invitation." } });
-    return;
-  }
-
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-  if (parsed.data.role === "admin" && principal.role !== "owner") {
-    res.status(403).json({ error: { code: "OWNER_ROLE_REQUIRED", message: "Only the workspace owner can invite another admin." } });
-    return;
-  }
-
-  try {
-    const invitation = await createWorkspaceInvitation({
-      workspaceId: principal.workspaceId,
-      actorUserId: principal.userId,
-      email: parsed.data.email,
-      role: parsed.data.role
-    });
-    res.status(201).json({
-      status: "created",
-      invitation,
-      delivery: "manual_link",
-      notice: "Share the one-time invitation link privately with the intended recipient. This prototype does not verify the recipient's mailbox."
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Invitation could not be created.";
-    res.status(409).json({ error: { code: "INVITATION_CONFLICT", message } });
-  }
-});
-
-authRouter.post("/invitations/preview", authRateLimiter, async (req, res) => {
-  if (!validateSameOrigin(req, res)) return;
-  const parsed = invitationTokenSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "A valid invitation token is required." } });
-    return;
-  }
-  try {
-    const preview = await previewWorkspaceInvitation(parsed.data.token);
-    if (!preview) {
-      res.status(404).json({ error: { code: "INVITATION_INVALID", message: "This invitation link is invalid, expired, or revoked." } });
-      return;
-    }
-    res.json({ invitation: preview });
-  } catch {
-    res.status(503).json({ error: { code: "INVITATION_PREVIEW_UNAVAILABLE", message: "Invitation preview is unavailable." } });
-  }
-});
-
-authRouter.post("/invitations/accept", authRateLimiter, async (req, res) => {
-  if (!validateSameOrigin(req, res)) return;
-  const parsed = invitationAcceptSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid invitation acceptance details." } });
-    return;
-  }
-  try {
-    const issued = await acceptWorkspaceInvitation({
-      token: parsed.data.token,
-      displayName: parsed.data.displayName,
-      passwordHash: await hashPassword(parsed.data.password)
-    });
-    setSessionCookies(req, res, issued);
-    res.status(201).json({ status: "invitation_accepted", user: issued.user, expiresAt: issued.expiresAt });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Invitation acceptance failed.";
-    const conflict = /already exists|already used|invalid, expired/i.test(message);
-    res.status(conflict ? 409 : 503).json({
-      error: { code: conflict ? "INVITATION_UNAVAILABLE" : "INVITATION_ACCEPT_FAILED", message }
-    });
-  }
-});
-
-authRouter.post("/invitations/:invitationId/revoke", requireSession, requireAdminOrOwnerRole, async (req, res) => {
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-  const invitationId = req.params.invitationId;
-  if (typeof invitationId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(invitationId)) {
-    res.status(400).json({ error: { code: "INVALID_INVITATION_ID", message: "Invitation ID must be a UUID." } });
-    return;
-  }
-  try {
-    const revoked = await revokeWorkspaceInvitation({
-      invitationId,
-      workspaceId: principal.workspaceId,
-      actorUserId: principal.userId
-    });
-    res.status(revoked ? 200 : 404).json({
-      status: revoked ? "revoked" : "not_found",
-      ...(revoked ? {} : { error: { code: "INVITATION_NOT_FOUND", message: "Pending invitation was not found." } })
-    });
-  } catch {
-    res.status(503).json({ error: { code: "INVITATION_REVOKE_FAILED", message: "Invitation could not be revoked." } });
-  }
-});
-
-authRouter.patch("/members/:userId/role", requireSession, requireOwnerRole, async (req, res) => {
-  const userId = req.params.userId;
-  if (typeof userId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(userId)) {
-    res.status(400).json({ error: { code: "INVALID_USER_ID", message: "User ID must be a UUID." } });
-    return;
-  }
-  const parsed = memberRoleSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Select admin, researcher or viewer." } });
-    return;
-  }
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal;
-  try {
-    const updated = await updateWorkspaceMemberRole({
-      userId,
-      workspaceId: principal.workspaceId,
-      role: parsed.data.role,
-      actorUserId: principal.userId
-    });
-    res.status(updated ? 200 : 404).json({
-      status: updated ? "updated" : "not_found",
-      ...(updated ? {} : { error: { code: "MEMBER_NOT_FOUND", message: "Member was not found or is the workspace owner." } })
-    });
-  } catch {
-    res.status(503).json({ error: { code: "ROLE_UPDATE_FAILED", message: "Member role could not be changed." } });
-  }
-});
+authRouter.post("/invitations/:invitationId/revoke", requireSession, requireAdminOrOwnerRole, route(async (req, res) => {
+  const person = personOf(res);
+  const revoked = await revokeWorkspaceInvitation({
+    invitationId: uuidParam(req, "invitationId", "That invitation"), workspaceId: person.workspaceId, actorUserId: person.userId
+  });
+  if (!revoked) throw notFound("That invitation");
+  res.json({ status: "revoked" });
+}));

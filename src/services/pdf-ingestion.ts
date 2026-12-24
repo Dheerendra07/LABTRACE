@@ -1,27 +1,29 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { PDFParse } from "pdf-parse";
-import { env } from "../config/env";
-import type { ResearchDocumentInput } from "./moss";
+import { AppError } from "../lib/http";
+import { cleanText, sha256 } from "../lib/text";
 
 const MAX_PDF_PAGES = 200;
 const MAX_PDF_CHUNKS = 500;
 const MAX_CHUNK_CHARS = 2_200;
 const CHUNK_OVERLAP_CHARS = 250;
 
-export interface PreparedPdf {
-  sourceKey: string;
-  versionId: string;
-  sha256: string;
+const MAX_TEXT_CHARS = 400_000;
+
+export interface PreparedPassage { text: string; page: number | null; sha256: string }
+
+export interface PreparedSource {
   title: string;
-  pageCount: number;
-  indexedPageCount: number;
-  documents: ResearchDocumentInput[];
+  mimeType: "application/pdf" | "text/plain";
+  original: Buffer;
+  sha256: string;
+  pageCount: number | null;
+  /** Pages with readable text; a scan inside a paper shows up as a gap here. */
+  readablePages: number | null;
+  passages: PreparedPassage[];
 }
 
-export function splitPageIntoChunks(text: string): string[] {
-  const normalized = text.replace(/\r/g, "").replace(/[\t ]+\n/g, "\n").trim();
+export function splitPageIntoChunks(text: string, minimumLength = 40): string[] {
+  const normalized = cleanText(text).replace(/[\t ]+\n/g, "\n").trim();
   if (!normalized) return [];
 
   const chunks: string[] = [];
@@ -40,7 +42,7 @@ export function splitPageIntoChunks(text: string): string[] {
     }
 
     const chunk = normalized.slice(start, end).trim();
-    if (chunk.length >= 40) chunks.push(chunk);
+    if (chunk.length >= minimumLength) chunks.push(chunk);
 
     if (end >= normalized.length) break;
     start = Math.max(start + 1, end - CHUNK_OVERLAP_CHARS);
@@ -48,89 +50,73 @@ export function splitPageIntoChunks(text: string): string[] {
   return chunks;
 }
 
-export async function preparePdf(
-  buffer: Buffer,
-  originalName: string
-): Promise<PreparedPdf> {
-  if (buffer.length < 8 || buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
-    throw new Error("The uploaded file does not have a valid PDF header.");
-  }
+const passage = (text: string, page: number | null): PreparedPassage => ({ text, page, sha256: sha256(text) });
 
-  const sourceKey = randomUUID();
-  const sha256 = createHash("sha256").update(buffer).digest("hex");
-  const versionId = randomUUID();
-  const parser = new PDFParse({ data: buffer });
+/** Uses the title inside the PDF when it looks like a real one. */
+function chooseTitle(embedded: unknown, fileName: string): string {
+  const candidate = typeof embedded === "string" ? cleanText(embedded).replace(/\s+/g, " ").trim() : "";
+  const usable = candidate.length >= 8 && /\s/.test(candidate) && !/^(?:microsoft word|untitled|slide \d|layout \d)|\.(?:docx?|tex|dvi|indd)$/i.test(candidate);
+  return (usable ? candidate : cleanText(fileName).replace(/\.pdf$/i, "").replace(/[_]+/g, " ").trim()).slice(0, 240) || "Untitled paper";
+}
 
+// Parsing is memory-heavy; a small server handles one or two at a time safely.
+const MAX_PARALLEL_PARSES = 2;
+let running = 0;
+const queue: Array<() => void> = [];
+async function parseSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (running >= MAX_PARALLEL_PARSES) {
+    if (queue.length >= 10) throw new AppError(503, "BUSY", "Several papers are being read right now. Try again in a minute.");
+    await new Promise<void>((resolve) => queue.push(resolve));
+  } else running += 1;
   try {
-    const parsed = await parser.getText({ first: MAX_PDF_PAGES });
-    if (parsed.total > MAX_PDF_PAGES) {
-      throw new Error(`PDF exceeds the ${MAX_PDF_PAGES}-page limit.`);
-    }
-
-    const title = originalName.replace(/\.pdf$/i, "").slice(0, 180) || "Untitled research PDF";
-    const documents: ResearchDocumentInput[] = [];
-    let indexedPageCount = 0;
-
-    for (const page of parsed.pages) {
-      const pageChunks = splitPageIntoChunks(page.text);
-      if (pageChunks.length > 0) indexedPageCount += 1;
-
-      pageChunks.forEach((text, chunkIndex) => {
-        documents.push({
-          id: randomUUID(),
-          text,
-          metadata: {
-            title,
-            source_key: sourceKey,
-            source_sha256: sha256,
-            version_id: versionId,
-            content_sha256: createHash("sha256").update(text).digest("hex"),
-            original_file_name: originalName.slice(0, 240),
-            page: String(page.num),
-            page_count: String(parsed.total),
-            chunk_index: String(chunkIndex),
-            source_type: "uploaded_pdf"
-          }
-        });
-      });
-    }
-
-    if (documents.length > MAX_PDF_CHUNKS) {
-      throw new Error(`PDF produced more than ${MAX_PDF_CHUNKS} chunks; split the source into smaller files.`);
-    }
-
-    if (documents.length === 0) {
-      throw new Error("No selectable text was found. Scanned/image-only PDFs need OCR, which is not enabled in this version.");
-    }
-
-    return {
-      sourceKey,
-      versionId,
-      sha256,
-      title,
-      pageCount: parsed.total,
-      indexedPageCount,
-      documents
-    };
+    return await work();
   } finally {
-    await parser.destroy();
+    const next = queue.shift();
+    if (next) next(); else running -= 1;
   }
 }
 
-function sourcePath(sourceKey: string): string {
-  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sourceKey)) throw new Error("Invalid source identifier.");
-  return resolve(env.UPLOAD_DIR, `${sourceKey}.pdf`);
+export async function preparePdf(buffer: Buffer, originalName: string): Promise<PreparedSource> {
+  if (buffer.length < 8 || buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new AppError(422, "INVALID_PDF", "That file is not a valid PDF (its PDF header is missing).");
+  }
+  return parseSlot(async () => {
+    // The parser takes ownership of the bytes it is given, so hand it a copy.
+    const parser = new PDFParse({ data: new Uint8Array(buffer) });
+    try {
+      const parsed = await parser.getText({ first: MAX_PDF_PAGES }).catch((error: Error) => {
+        const locked = /password/i.test(`${error.name} ${error.message}`);
+        throw new AppError(422, "PDF_UNREADABLE", locked ? "This PDF is password-protected. Upload an unlocked copy." : "This PDF is damaged and could not be read.");
+      });
+      if (parsed.total > MAX_PDF_PAGES) throw new AppError(422, "PDF_TOO_LONG", `This PDF has ${parsed.total} pages. The limit is ${MAX_PDF_PAGES}.`);
+      const info = await parser.getInfo().then((result) => result.info as { Title?: unknown } | undefined).catch(() => undefined);
+
+      const passages: PreparedPassage[] = [];
+      let readablePages = 0;
+      for (const page of parsed.pages) {
+        const chunks = splitPageIntoChunks(page.text);
+        if (chunks.length) readablePages += 1;
+        passages.push(...chunks.map((text) => passage(text, page.num)));
+      }
+      if (passages.length > MAX_PDF_CHUNKS) throw new AppError(422, "PDF_TOO_DENSE", "This PDF has too much text for one source. Split it into parts.");
+      if (!passages.length) throw new AppError(422, "PDF_HAS_NO_TEXT", "No selectable text was found. This looks like a scan, and scans are not supported yet.");
+      return {
+        title: chooseTitle(info?.Title, originalName), mimeType: "application/pdf" as const, original: buffer, sha256: sha256(buffer),
+        pageCount: parsed.total, readablePages, passages
+      };
+    } finally {
+      await parser.destroy();
+    }
+  });
 }
 
-export async function persistOriginalPdf(sourceKey: string, buffer: Buffer): Promise<void> {
-  await mkdir(resolve(env.UPLOAD_DIR), { recursive: true });
-  await writeFile(sourcePath(sourceKey), buffer, { flag: "wx", mode: 0o600 });
-}
-
-export async function removeOriginalPdf(sourceKey: string): Promise<void> {
-  await rm(sourcePath(sourceKey), { force: true });
-}
-
-export function getOriginalPdfPath(sourceKey: string): string {
-  return sourcePath(sourceKey);
+/** Lab notes, protocols or pasted text, kept with the same provenance as a paper. */
+export function prepareText(title: string, content: string): PreparedSource {
+  const text = cleanText(content).trim();
+  if (text.length > MAX_TEXT_CHARS) throw new AppError(413, "TEXT_TOO_LONG", "That note is too long. Split it into parts.");
+  const original = Buffer.from(text, "utf8");
+  return {
+    title: cleanText(title).trim().slice(0, 240), mimeType: "text/plain", original, sha256: sha256(original), pageCount: null, readablePages: null,
+    passages: splitPageIntoChunks(text, 1).map((chunk) => passage(chunk, null))
+  };
 }

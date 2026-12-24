@@ -1,8 +1,8 @@
 {
   "name": "labtrace",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Evidence-aware research intelligence platform",
+  "description": "A private memory for research: papers, experiments and findings, each traced to its evidence",
   "engines": {
     "node": ">=22"
   },
@@ -10,15 +10,16 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "test": "vitest run src",
+    "test": "vitest run src --no-file-parallelism",
     "test:watch": "vitest",
-    "seed:demo": "tsx scripts/seed-demo-index.ts",
-    "benchmark:retrieval": "tsx scripts/run-retrieval-benchmark.ts",
     "db:migrate": "node dist/scripts/migrate.js",
     "db:migrate:dev": "tsx src/scripts/migrate.ts",
     "seed:db-demo": "tsx scripts/seed-demo-workspace.ts",
-    "moss:smoke-test": "tsx scripts/run-moss-smoke-test.ts",
-    "benchmark:postgres-rag": "tsx scripts/run-postgres-rag-benchmark.ts"
+    "benchmark:postgres-rag": "tsx scripts/run-postgres-rag-benchmark.ts",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "seed:demo": "tsx scripts/seed-demo-index.ts",
+    "benchmark:retrieval": "tsx scripts/run-retrieval-benchmark.ts",
+    "moss:smoke-test": "tsx scripts/run-moss-smoke-test.ts"
   },
   "dependencies": {
     "@moss-js/moss": "^1.29.0",

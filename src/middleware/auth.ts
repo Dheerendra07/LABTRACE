@@ -1,24 +1,30 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { env } from "../config/env";
-import { getSessionByToken } from "../db/auth-repository";
+import { getSessionByToken, type PublicUser } from "../db/auth-repository";
+import { database, type Scope } from "../db/pool";
+import { AppError } from "../lib/http";
+import { sha256 } from "../lib/text";
 
 export const SESSION_COOKIE = "labtrace_session";
 export const CSRF_COOKIE = "labtrace_csrf";
 
-export interface LabtracePrincipal {
-  userId: string;
-  email: string;
-  displayName: string;
-  role: "owner" | "admin" | "researcher" | "viewer";
-  workspaceId: string;
-  sessionId?: string;
-  csrfHash?: string;
-  bootstrap?: boolean;
+export interface LabtracePrincipal extends Omit<PublicUser, "id"> {
+  /** Null only for the development/CI token, which is not a person. */
+  userId: string | null;
+  sessionId: string;
 }
 
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
+export const principalOf = (res: Response): LabtracePrincipal => res.locals.labtracePrincipal as LabtracePrincipal;
+export const scopeOf = (res: Response): Scope => {
+  const { workspaceId, userId } = principalOf(res);
+  return { workspaceId, userId };
+};
+/** For account actions, which need a real person behind the session. */
+export function personOf(res: Response): LabtracePrincipal & { userId: string } {
+  const principal = principalOf(res);
+  if (!principal.userId) throw new AppError(403, "ACCOUNT_REQUIRED", "Sign in with an account to do this.");
+  return principal as LabtracePrincipal & { userId: string };
 }
 
 function safeEqual(leftValue: string, rightValue: string): boolean {
@@ -61,150 +67,71 @@ function readBearerToken(req: Request): string {
   return authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
 }
 
-/**
- * Legacy shared-token access exists only when explicitly enabled outside
- * production. It is intended for local/CI migration, never as a production
- * alternative to account sessions.
- */
-export function requireSession(req: Request, res: Response, next: NextFunction): void {
-  void (async () => {
-    const sessionToken = getCookieValue(req, SESSION_COOKIE);
-    if (!sessionToken) {
-      const allowLegacy = env.NODE_ENV !== "production" && env.LABTRACE_ALLOW_BOOTSTRAP_TOKEN;
-      const expected = env.LABTRACE_ADMIN_TOKEN;
-      const provided = readBearerToken(req);
-      if (allowLegacy && expected && expected.length >= 32 && safeEqual(provided, expected)) {
-        res.locals.labtracePrincipal = {
-          userId: "legacy-bootstrap",
-          email: "bootstrap@local",
-          displayName: "Bootstrap operator",
-          role: "owner",
-          workspaceId: "default",
-          bootstrap: true
-        } satisfies LabtracePrincipal;
-        next();
-        return;
-      }
-      res.status(401).json({
-        error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to access this research workspace." }
-      });
-      return;
-    }
+const signInRequired = () => new AppError(401, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
 
-    const session = await getSessionByToken(sessionToken);
-    if (!session) {
-      res.clearCookie(SESSION_COOKIE, { path: "/", sameSite: "strict" });
-      res.clearCookie(CSRF_COOKIE, { path: "/", sameSite: "strict" });
-      res.status(401).json({
-        error: { code: "SESSION_EXPIRED", message: "Your session has expired. Sign in again." }
-      });
-      return;
-    }
-
-    const method = req.method.toUpperCase();
-    const mutating = !["GET", "HEAD", "OPTIONS"].includes(method);
-    if (mutating) {
-      if (!isSameOrigin(req)) {
-        res.status(403).json({
-          error: { code: "CROSS_ORIGIN_REQUEST", message: "Cross-origin requests are not allowed." }
-        });
-        return;
-      }
-      const csrfCookie = getCookieValue(req, CSRF_COOKIE) ?? "";
-      const csrfHeader = req.header("x-labtrace-csrf") ?? "";
-      if (!csrfCookie || !csrfHeader || !safeEqual(csrfCookie, csrfHeader) ||
-          !safeEqual(sha256(csrfHeader), session.csrfHash)) {
-        res.status(403).json({
-          error: { code: "CSRF_VALIDATION_FAILED", message: "Refresh the page and retry this protected action." }
-        });
-        return;
-      }
-    }
-
-    res.locals.labtracePrincipal = {
-      userId: session.user.id,
-      email: session.user.email,
-      displayName: session.user.displayName,
-      role: session.user.role,
-      workspaceId: session.workspaceId,
-      sessionId: session.sessionId,
-      csrfHash: session.csrfHash
-    } satisfies LabtracePrincipal;
-    next();
-  })().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : "Authentication dependency failed.";
-    res.status(503).json({
-      error: { code: "AUTH_SERVICE_UNAVAILABLE", message: /database|configured/i.test(message) ? message : "Authentication service is temporarily unavailable." }
-    });
-  });
-}
-
-export function requireResearcherRole(req: Request, res: Response, next: NextFunction): void {
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal | undefined;
-  if (!principal) {
-    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue." } });
-    return;
-  }
-  if (!["owner", "admin", "researcher"].includes(principal.role)) {
-    res.status(403).json({
-      error: { code: "INSUFFICIENT_ROLE", message: "Your workspace role is read-only." }
-    });
-    return;
-  }
-  next();
-}
-
-export function requireAdminToken(req: Request, res: Response, next: NextFunction): void {
+/** Shared-token access for local development and CI only. */
+async function developmentPrincipal(req: Request): Promise<LabtracePrincipal | null> {
   const expected = env.LABTRACE_ADMIN_TOKEN;
-  const authorization = readBearerToken(req);
+  if (env.NODE_ENV === "production" || !env.LABTRACE_ALLOW_BOOTSTRAP_TOKEN) return null;
+  if (!expected || expected.length < 32 || !safeEqual(readBearerToken(req), expected)) return null;
+  const workspace = await database().query<{ id: string; name: string }>("SELECT id, name FROM workspaces WHERE is_default = TRUE LIMIT 1");
+  if (!workspace.rows[0]) return null;
+  return {
+    userId: null, sessionId: "", email: "bootstrap@local", displayName: "Development token", role: "owner",
+    workspaceId: workspace.rows[0].id, workspaceName: workspace.rows[0].name
+  };
+}
+
+async function authenticate(req: Request, res: Response): Promise<void> {
+  const sessionToken = getCookieValue(req, SESSION_COOKIE);
+  if (!sessionToken) {
+    const principal = await developmentPrincipal(req);
+    if (!principal) throw signInRequired();
+    res.locals.labtracePrincipal = principal;
+    return;
+  }
+
+  const session = await getSessionByToken(sessionToken);
+  if (!session) {
+    res.clearCookie(SESSION_COOKIE, { path: "/", sameSite: "strict" });
+    res.clearCookie(CSRF_COOKIE, { path: "/", sameSite: "strict" });
+    throw new AppError(401, "SESSION_EXPIRED", "Your session has expired. Sign in again.");
+  }
+
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) {
+    if (!isSameOrigin(req)) throw new AppError(403, "CROSS_ORIGIN_REQUEST", "Cross-origin requests are not allowed.");
+    const csrfHeader = req.header("x-labtrace-csrf") ?? "";
+    if (!csrfHeader || !safeEqual(getCookieValue(req, CSRF_COOKIE) ?? "", csrfHeader) || !safeEqual(sha256(csrfHeader), session.csrfHash)) {
+      throw new AppError(403, "CSRF_VALIDATION_FAILED", "Refresh the page and try again.");
+    }
+  }
+
+  const { id, ...user } = session.user;
+  res.locals.labtracePrincipal = { ...user, userId: id, sessionId: session.sessionId } satisfies LabtracePrincipal;
+}
+
+export function requireSession(req: Request, res: Response, next: NextFunction): void {
+  authenticate(req, res).then(() => next(), next);
+}
+
+function requireRole(allowed: Array<PublicUser["role"]>, message: string, code = "INSUFFICIENT_ROLE") {
+  return (_req: Request, res: Response, next: NextFunction): void => {
+    const principal = principalOf(res) as LabtracePrincipal | undefined;
+    if (!principal) return next(signInRequired());
+    next(allowed.includes(principal.role) ? undefined : new AppError(403, code, message));
+  };
+}
+
+export const requireResearcherRole = requireRole(["owner", "admin", "researcher"], "Your role in this workspace is view-only.");
+export const requireAdminOrOwnerRole = requireRole(["owner", "admin"], "Only workspace owners and admins can manage people.");
+export const requireOwnerRole = requireRole(["owner"], "Only the workspace owner can do this.", "OWNER_ROLE_REQUIRED");
+
+export function requireAdminToken(req: Request, _res: Response, next: NextFunction): void {
+  const expected = env.LABTRACE_ADMIN_TOKEN;
   if (!expected || expected.length < 32) {
-    res.status(503).json({
-      error: { code: "BOOTSTRAP_TOKEN_NOT_CONFIGURED", message: "Initial owner bootstrap is disabled until LABTRACE_ADMIN_TOKEN is configured." }
-    });
-    return;
+    return next(new AppError(503, "BOOTSTRAP_TOKEN_NOT_CONFIGURED", "Operator setup needs LABTRACE_ADMIN_TOKEN on the server."));
   }
-  if (!isSameOrigin(req)) {
-    res.status(403).json({
-      error: { code: "CROSS_ORIGIN_REQUEST", message: "Cross-origin requests are not allowed." }
-    });
-    return;
-  }
-  if (!safeEqual(authorization, expected)) {
-    res.status(401).json({
-      error: { code: "INVALID_BOOTSTRAP_TOKEN", message: "A valid one-time bootstrap token is required." }
-    });
-    return;
-  }
-  next();
-}
-
-
-export function requireAdminOrOwnerRole(_req: Request, res: Response, next: NextFunction): void {
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal | undefined;
-  if (!principal) {
-    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue." } });
-    return;
-  }
-  if (!["owner", "admin"].includes(principal.role)) {
-    res.status(403).json({
-      error: { code: "INSUFFICIENT_ROLE", message: "Only workspace owners and admins can manage collaborators." }
-    });
-    return;
-  }
-  next();
-}
-
-export function requireOwnerRole(_req: Request, res: Response, next: NextFunction): void {
-  const principal = res.locals.labtracePrincipal as LabtracePrincipal | undefined;
-  if (!principal) {
-    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue." } });
-    return;
-  }
-  if (principal.role !== "owner") {
-    res.status(403).json({
-      error: { code: "OWNER_ROLE_REQUIRED", message: "Only the workspace owner can change member roles." }
-    });
-    return;
-  }
+  if (!isSameOrigin(req)) return next(new AppError(403, "CROSS_ORIGIN_REQUEST", "Cross-origin requests are not allowed."));
+  if (!safeEqual(readBearerToken(req), expected)) return next(new AppError(401, "INVALID_BOOTSTRAP_TOKEN", "The setup token is not valid."));
   next();
 }

@@ -1,0 +1,14 @@
+{
+  "name": "LABTRACE",
+  "short_name": "LABTRACE",
+  "description": "A private memory for your research.",
+  "start_url": "/console/",
+  "scope": "/console/",
+  "display": "standalone",
+  "background_color": "#f0f2f7",
+  "theme_color": "#f0f2f7",
+  "icons": [
+    { "src": "/console/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/console/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

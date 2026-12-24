@@ -2,31 +2,16 @@
 
 A green Render liveness check only proves that the Node process is responding. It does not prove authentication, database migrations, Moss inference or document ingestion work.
 
-## Current observed baseline — 17 December 2026
+## Status at version 1.0
 
-- Node.js + TypeScript + Express API and a static researcher console exist.
-- Research endpoints cover PDF index/upload, evidence query, source listing/download, experiments, graph entities/relationships and findings.
-- The account layer contains first-owner bootstrap, password hashing, server-side sessions, CSRF validation, invitations and role checks.
-- PostgreSQL schema/migration scripts and synthetic CI benchmarks exist.
-- Render preview responds on `/health` and serves `/console/`.
-- Preview environment audit showed only `NODE_ENV`, `TRUST_PROXY_HOPS` and `UPLOAD_DIR`. Research status reported PostgreSQL not configured/not connected and Moss not configured. Auth status failed its DB dependency check.
-- Render has an explicit start-command override of `node dist/server.js`; this bypasses the Dockerfile migration command. Startup/migration execution must be corrected before relying on DB-backed features.
-- A Render Free PostgreSQL instance was created for preview and currently expires on 16 January 2027. It is temporary infrastructure, not durable production storage.
+Done: open accounts with separate workspaces, recovery and deletion, originals kept in the database, migrations on start, operation without Moss, evidence drift, receipts, tamper-evident history and integration tests for workspace separation.
 
-## Phase 0 — Honest, inspectable preview
+Before relying on a deployment:
 
-- [x] Isolated Render preview service.
-- [x] Fixed Moss native runtime mismatch by moving from Alpine/musl to Debian/glibc and installing optional native dependencies.
-- [x] Public `/health` liveness verified.
-- [x] Console route and module sections verified.
-- [ ] Correct Render start-command override; run migrations in a controlled release step or one-shot migration job.
-- [ ] Add a real `DATABASE_URL` to this exact service and confirm migrations.
-- [ ] Configure the bootstrap secret on this exact service and complete first-owner setup.
-- [ ] Configure Moss project ID/key on this exact service and run the manual live smoke workflow.
-- [ ] Replace container-local PDF storage with private object storage before important uploads.
-- [ ] Re-check auth, upload, retrieval, source download and persistence after deployment.
-
-**Release gate:** DB connected, migrations recorded, first-owner bootstrap closed, authenticated console works, provider status explicit, uploads survive redeploy.
+- [ ] The web service has a `DATABASE_URL`, and `/health/ready` answers 200.
+- [ ] The database is on a plan that doesn't expire.
+- [ ] A backup has been restored successfully at least once.
+- [ ] If Moss is wanted: credentials are set and the manual smoke workflow passes.
 
 ## Phase 1 — Product-quality MVP
 
@@ -51,7 +36,3 @@ Benchmark PostgreSQL FTS + pgvector against dedicated search/vector options; par
 Multi-region API/worker fleets with controlled write locality; shard only where measured volume/tenant skew requires it; dedicated retrieval/index capacity with tenant filters; load/chaos/restore/DR exercises; on-call and incident runbooks; publish capacity claims only with dated benchmarks and reproducible profiles.
 
 **Release gate:** approved SLOs, peak-load and recovery tests, independent security review and data-protection assessment.
-
-## Current preview blockers
-
-The preview is inspectable but not a usable research workspace until the exact Render service has a database URL and completed migrations. Its current Render variable names do not include `DATABASE_URL`, `LABTRACE_ADMIN_TOKEN`, `MOSS_PROJECT_ID` or `MOSS_PROJECT_KEY`. Enter secrets only in Render or an authorized secret manager—never in Git, logs or this chat.

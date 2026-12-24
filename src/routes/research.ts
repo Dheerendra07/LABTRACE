@@ -1,564 +1,313 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { access } from "node:fs/promises";
 import multer from "multer";
 import { z } from "zod";
 import { env, hasMossCredentials } from "../config/env";
+import { createExperiment, deleteExperiment, findPriorAttempts, getExperiment, listExperiments, updateExperiment } from "../db/experiment-repository";
+import { searchEvidence } from "../db/evidence-store";
+import {
+  addFindingEvidence, createFinding, deleteFinding, dismissConflict, findConflicts, getFinding, listFindings, removeFindingEvidence, reviewFinding
+} from "../db/finding-repository";
+import { deleteDocument, getDocument, getOriginal, listDocuments, renameDocument, saveSource, type DocumentType } from "../db/library-repository";
 import { checkDatabase, databaseConfigured } from "../db/pool";
-import { createExperiment, createFinding, createResearchEntity, createResearchRelation, deletePdfSource, getPdfVersionBySourceKey, getResearchGraph, listExperiments, listFindings, listPdfSources, persistPdfSource, verifyRetrievedEvidence } from "../db/research-repository";
-import { requireResearcherRole, requireSession } from "../middleware/auth";
+import {
+  createEntity, createRelation, deleteAnswer, deleteEntity, exportWorkspace, getAnswer, getMap, getOverview, listActivity, listAnswers, saveAnswer, verifyActivity
+} from "../db/workspace-repository";
+import { AppError, parse, route, uuidParam } from "../lib/http";
+import { principalOf, requireResearcherRole, requireSession, scopeOf } from "../middleware/auth";
 import { inferenceRateLimiter, uploadRateLimiter } from "../middleware/rate-limit";
-import {
-  addResearchDocuments,
-  createResearchIndex,
-  generateResearchAnswer,
-  retrieveResearchEvidence,
-  streamResearchAnswer,
-  type ResearchDocumentInput
-} from "../services/moss";
-import {
-  getOriginalPdfPath,
-  persistOriginalPdf,
-  preparePdf,
-  removeOriginalPdf
-} from "../services/pdf-ingestion";
-import { buildCitationReferences, extractKnownCitations, unknownCitationLabels } from "../research/evidence";
+import { buildCitationReferences, checkGrounding, extractKnownCitations, extractPoints, snippetOf, unknownCitationLabels } from "../research/evidence";
+import { retrieve } from "../services/ask";
+import { streamAnswer, syncSemanticIndex } from "../services/moss";
+import { preparePdf, prepareText, type PreparedSource } from "../services/pdf-ingestion";
 
 export const researchRouter = Router();
 
-const pdfUploadHandler = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
-  fileFilter: (_req, file, callback) => {
-    const looksLikePdf = file.mimetype === "application/pdf" || file.originalname.toLowerCase().endsWith(".pdf");
-    if (!looksLikePdf) {
-      callback(new Error("Only PDF files are accepted."));
-      return;
-    }
-    callback(null, true);
-  }
-}).single("file");
+const MAX_PDF_MB = 15;
+const text = (max: number) => z.string().trim().max(max);
+const uuid = z.string().uuid();
+const documentType = z.enum(["paper", "dataset", "lab_note", "experiment_log", "other"]);
+
+researchRouter.get("/status", route(async (_req, res) => {
+  res.json({ service: "labtrace-research", databaseConfigured, databaseConnected: await checkDatabase(), mossConfigured: hasMossCredentials() });
+}));
+
+// Everything below belongs to one workspace and needs a signed-in member of it.
+researchRouter.use(requireSession);
+const canWrite = requireResearcherRole;
+
+researchRouter.get("/overview", route(async (_req, res) => { res.json(await getOverview(scopeOf(res).workspaceId)); }));
+
+researchRouter.get("/search", route(async (req, res) => {
+  const { q } = parse(z.object({ q: z.string().trim().min(1).max(200) }), req.query);
+  const results = await searchEvidence(scopeOf(res).workspaceId, q, 20, { prefix: true });
+  res.json({ results: results.map(({ id, sourceType, title, ...item }) => ({
+    id, sourceType, title, snippet: snippetOf({ id, sourceType, title, ...item }, 180),
+    documentId: item.documentId, version: item.version, page: item.page, outcome: item.outcome, status: item.status
+  })) });
+}));
+
+// Library ---------------------------------------------------------------------
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PDF_MB * 1024 * 1024, files: 1, fields: 5, fieldSize: 2_000 } }).single("file");
 
 function receivePdf(req: Request, res: Response, next: NextFunction): void {
-  pdfUploadHandler(req, res, (error: unknown) => {
-    if (error) {
-      const isSizeError = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
-      res.status(isSizeError ? 413 : 400).json({
-        error: {
-          code: isSizeError ? "PDF_TOO_LARGE" : "INVALID_PDF_UPLOAD",
-          message: isSizeError ? "PDF files are limited to 15 MB." : "Upload one valid PDF using the file field."
-        }
-      });
-      return;
-    }
-    next();
+  upload(req, res, (error: unknown) => {
+    if (!error) return next();
+    const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
+    next(tooLarge ? new AppError(413, "PDF_TOO_LARGE", `PDFs can be up to ${MAX_PDF_MB} MB.`) : new AppError(400, "INVALID_UPLOAD", "Upload one PDF in the “file” field."));
   });
 }
 
-
-const metadataSchema = z.record(z.string(), z.string().max(200));
-const documentSchema = z.object({
-  id: z.string().min(1).max(128),
-  text: z.string().min(1).max(15_000),
-  metadata: metadataSchema.default({})
-}).strict();
-
-const documentsSchema = z.object({
-  documents: z.array(documentSchema).min(1).max(100)
-}).strict();
-
-const querySchema = z.object({
-  question: z.string().trim().min(5).max(2_000),
-  topK: z.number().int().min(1).max(10).default(6)
-}).strict();
-
-function validationError(res: Response, message: string): void {
-  res.status(400).json({ error: { code: "VALIDATION_ERROR", message } });
+async function storeSource(res: Response, source: PreparedSource, input: { fileName: string; documentType: DocumentType; documentId?: string }): Promise<void> {
+  const scope = scopeOf(res);
+  const saved = await saveSource(scope, source, input);
+  void syncSemanticIndex(scope.workspaceId);
+  res.status(201).json({ source: { ...saved, pageCount: source.pageCount, readablePages: source.readablePages, sha256: source.sha256 } });
 }
 
-function handleError(res: Response, error: unknown): void {
-  const message = error instanceof Error ? error.message : "Unknown provider error";
-  const isUnavailable = /not configured|not set|no default workspace|database/i.test(message);
-  const status = isUnavailable ? 503 : 502;
-  res.status(status).json({
-    error: {
-      code: status === 503 ? "DEPENDENCY_NOT_CONFIGURED" : "UPSTREAM_PROVIDER_ERROR",
-      message: status === 503 ? message : "An upstream research service failed. Check server logs."
-    }
-  });
-}
+researchRouter.post("/documents/pdf", canWrite, uploadRateLimiter, receivePdf, route(async (req, res) => {
+  if (!req.file) throw new AppError(400, "PDF_REQUIRED", "Choose a PDF to upload.");
+  const input = parse(z.object({ documentId: uuid.optional(), documentType: documentType.default("paper") }), req.body);
+  // Browsers send UTF-8 file names that multer reads as Latin-1.
+  const fileName = Buffer.from(req.file.originalname, "latin1").toString("utf8").replace(/[/\\]/g, "_").slice(0, 240) || "paper.pdf";
+  await storeSource(res, await preparePdf(req.file.buffer, fileName), { ...input, fileName });
+}));
 
-researchRouter.get("/status", async (_req, res) => {
-  const databaseConnected = await checkDatabase();
-  res.json({
-    service: "labtrace-research",
-    mossConfigured: hasMossCredentials(),
-    indexName: env.MOSS_INDEX_NAME,
-    model: env.MOSS_MODEL,
-    bootstrapAuthConfigured: Boolean(env.LABTRACE_ADMIN_TOKEN && env.LABTRACE_ADMIN_TOKEN.length >= 32),
-    databaseConfigured,
-    databaseConnected
-  });
-});
+researchRouter.post("/documents/text", canWrite, uploadRateLimiter, route(async (req, res) => {
+  const input = parse(z.object({
+    title: text(240).min(2), content: z.string().trim().min(10, "Write at least a sentence."), documentType: documentType.default("lab_note"), documentId: uuid.optional()
+  }).strict(), req.body);
+  await storeSource(res, prepareText(input.title, input.content), { ...input, fileName: `${input.title.replace(/[/\\:]/g, "_").slice(0, 200)}.txt` });
+}));
 
-researchRouter.post("/index", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = documentsSchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid documents.");
+researchRouter.get("/documents", route(async (_req, res) => { res.json(await listDocuments(scopeOf(res).workspaceId)); }));
 
-  try {
-    await createResearchIndex(parsed.data.documents as ResearchDocumentInput[]);
-    res.status(201).json({
-      status: "created",
-      index: env.MOSS_INDEX_NAME,
-      documentsAccepted: parsed.data.documents.length
-    });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.get("/documents/:id", route(async (req, res) => {
+  const { version } = parse(z.object({ version: z.coerce.number().int().positive().optional() }), req.query);
+  res.json(await getDocument(scopeOf(res).workspaceId, uuidParam(req, "id", "That source"), version));
+}));
 
-researchRouter.post("/documents", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = documentsSchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid documents.");
+researchRouter.patch("/documents/:id", canWrite, route(async (req, res) => {
+  const { title } = parse(z.object({ title: text(240).min(2) }).strict(), req.body);
+  await renameDocument(scopeOf(res), uuidParam(req, "id", "That source"), title);
+  res.json({ status: "updated" });
+}));
 
-  try {
-    await addResearchDocuments(parsed.data.documents as ResearchDocumentInput[]);
-    res.status(202).json({
-      status: "accepted",
-      index: env.MOSS_INDEX_NAME,
-      documentsAccepted: parsed.data.documents.length
-    });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.delete("/documents/:id", canWrite, route(async (req, res) => {
+  await deleteDocument(scopeOf(res), uuidParam(req, "id", "That source"));
+  res.json({ status: "deleted" });
+}));
 
-researchRouter.post("/query", requireSession, inferenceRateLimiter, async (req, res) => {
-  const parsed = querySchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
+researchRouter.get("/originals/:versionId", route(async (req, res) => {
+  const original = await getOriginal(scopeOf(res).workspaceId, uuidParam(req, "versionId", "The original file"));
+  res.setHeader("Content-Type", original.mimeType === "text/plain" ? "text/plain; charset=utf-8" : original.mimeType);
+  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(original.fileName)}`);
+  res.setHeader("Cache-Control", "private, max-age=3600, immutable");
+  res.end(original.content);
+}));
 
-  try {
-    const retrieval = await retrieveResearchEvidence(parsed.data.question, parsed.data.topK);
-    if (retrieval.documents.length === 0) {
-      res.json({
-        status: "insufficient_evidence",
-        answer: "I could not retrieve supporting research evidence for this question.",
-        citations: [],
-        retrievalSources: retrieval.sources,
-        retrievalMs: retrieval.retrievalMs
-      });
-      return;
-    }
-
-    const verifiedDocuments = await verifyRetrievedEvidence(retrieval.documents);
-    if (verifiedDocuments.length === 0) {
-      res.json({
-        status: "insufficient_evidence",
-        answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
-        citations: [],
-        retrievedEvidence: [],
-        retrievalSources: retrieval.sources,
-        unverifiedResultsDiscarded: retrieval.documents.length,
-        retrievalMs: retrieval.retrievalMs
-      });
-      return;
-    }
-
-    if (!hasMossCredentials()) {
-      const references = buildCitationReferences(verifiedDocuments);
-      res.json({
-        status: "retrieval_only",
-        answer: "Relevant research records were retrieved and their provenance was verified. Configure Moss project credentials on the server to generate an AI synthesis.",
-        citations: [],
-        citationValidation: {
-          unknownLabels: [],
-          warning: "This is a retrieval-only result. No AI-generated answer was produced."
-        },
-        retrievedEvidence: references,
-        retrievalSources: retrieval.sources,
-        unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
-        retrievalMs: retrieval.retrievalMs,
-        model: null
-      });
-      return;
-    }
-
-    const generated = await generateResearchAnswer(parsed.data.question, verifiedDocuments);
-    const references = buildCitationReferences(verifiedDocuments);
-    const citations = extractKnownCitations(generated.answer, references);
-    const unknownLabels = unknownCitationLabels(generated.answer, references);
-
-    res.json({
-      status: "completed",
-      answer: generated.answer,
-      citations,
-      citationValidation: {
-        unknownLabels,
-        warning: citations.length === 0
-          ? "The model did not return a recognized source label; inspect the retrieved evidence before relying on the answer."
-          : null
-      },
-      retrievedEvidence: references,
-      retrievalSources: retrieval.sources,
-      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
-      retrievalMs: retrieval.retrievalMs,
-      model: generated.model,
-      requestId: generated.requestId ?? null
-    });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
-
-async function ingestPdf(req: Request, res: Response, mode: "create" | "add"): Promise<void> {
-  if (!req.file) {
-    res.status(400).json({ error: { code: "PDF_REQUIRED", message: "Attach one PDF using the file field." } });
-    return;
-  }
-
-  const requestedDocumentId = typeof req.body?.documentId === "string" && req.body.documentId.trim()
-    ? req.body.documentId.trim()
-    : undefined;
-  if (requestedDocumentId) {
-    const parsedId = z.string().uuid().safeParse(requestedDocumentId);
-    if (!parsedId.success) {
-      res.status(400).json({ error: { code: "INVALID_DOCUMENT_ID", message: "documentId must be a valid UUID." } });
-      return;
-    }
-    if (mode === "create") {
-      res.status(400).json({ error: { code: "VERSION_REQUIRES_EXISTING_INDEX", message: "Select 'Add to existing index' to create a new version of an existing document." } });
-      return;
-    }
-  }
-
-  if (!databaseConfigured) {
-    res.status(503).json({ error: { code: "DATABASE_NOT_CONFIGURED", message: "Configure DATABASE_URL and run npm run db:migrate before PDF ingestion." } });
-    return;
-  }
-
-  let prepared: Awaited<ReturnType<typeof preparePdf>>;
-  try {
-    prepared = await preparePdf(req.file.buffer, req.file.originalname);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unable to parse PDF.";
-    res.status(422).json({ error: { code: "PDF_PARSE_FAILED", message } });
-    return;
-  }
-
-  let persisted: Awaited<ReturnType<typeof persistPdfSource>> | undefined;
-  try {
-    await persistOriginalPdf(prepared.sourceKey, req.file.buffer);
-    try {
-      persisted = await persistPdfSource(
-        prepared,
-        req.file.originalname,
-        req.file.buffer.length,
-        requestedDocumentId
-      );
-      if (mode === "create") await createResearchIndex(prepared.documents);
-      else await addResearchDocuments(prepared.documents);
-    } catch (error) {
-      await removeOriginalPdf(prepared.sourceKey).catch(() => undefined);
-      if (persisted) await deletePdfSource(persisted).catch(() => undefined);
-      throw error;
-    }
-
-    res.status(mode === "create" ? 201 : 202).json({
-      status: mode === "create" ? "indexed" : "accepted",
-      index: env.MOSS_INDEX_NAME,
-      source: {
-        id: persisted.documentId,
-        sourceKey: persisted.sourceKey,
-        versionId: persisted.versionId,
-        version: persisted.versionNumber,
-        title: prepared.title,
-        fileName: req.file.originalname,
-        sha256: prepared.sha256,
-        pageCount: prepared.pageCount,
-        indexedPageCount: prepared.indexedPageCount,
-        chunksIndexed: prepared.documents.length,
-        downloadPath: `/api/v1/research/source/${prepared.sourceKey}`
-      }
-    });
-  } catch (error) {
-    handleError(res, error);
-  }
-}
-
-researchRouter.post("/index/pdf", requireSession, requireResearcherRole, uploadRateLimiter, receivePdf, (req, res) => {
-  void ingestPdf(req, res, "create");
-});
-
-researchRouter.post("/documents/pdf", requireSession, requireResearcherRole, uploadRateLimiter, receivePdf, (req, res) => {
-  void ingestPdf(req, res, "add");
-});
-
-researchRouter.get("/source/:sourceKey", requireSession, async (req, res) => {
-  const sourceKey = req.params.sourceKey;
-  if (typeof sourceKey !== "string" || !/^[0-9a-f-]{36}$/i.test(sourceKey)) {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
-    return;
-  }
-  try {
-    const registered = await getPdfVersionBySourceKey(sourceKey);
-    if (!registered) {
-      res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in the active workspace." } });
-      return;
-    }
-    const filePath = getOriginalPdfPath(sourceKey);
-    await access(filePath);
-    res.type("application/pdf");
-    res.sendFile(filePath);
-  } catch {
-    res.status(404).json({ error: { code: "SOURCE_NOT_FOUND", message: "Original PDF was not found in local storage." } });
-  }
-});
+// Experiments -------------------------------------------------------------------
 
 const experimentSchema = z.object({
-  title: z.string().trim().min(3).max(240),
-  hypothesis: z.string().max(5000).optional(),
-  methodSummary: z.string().max(10000).optional(),
+  title: text(240).min(3, "Give the experiment a title."),
+  hypothesis: text(5_000).nullish(),
+  methodSummary: text(10_000).nullish(),
+  learnings: text(10_000).nullish(),
   outcomeStatus: z.enum(["succeeded", "failed", "inconclusive", "not_run"]),
-  metrics: z.record(z.string(), z.unknown()).default({}),
-  environment: z.record(z.string(), z.unknown()).default({}),
-  isSynthetic: z.boolean().default(false)
+  metrics: z.record(z.string().max(120), z.unknown()).optional(),
+  environment: z.record(z.string().max(120), z.unknown()).optional(),
+  tags: z.array(text(40).min(1)).max(12).optional(),
+  parentExperimentId: uuid.nullish(),
+  isSynthetic: z.boolean().optional()
 }).strict();
 
-const entitySchema = z.object({
-  entityType: z.enum(["question", "hypothesis", "method", "dataset", "model", "metric", "researcher", "code_version"]),
-  name: z.string().trim().min(2).max(240),
-  attributes: z.record(z.string(), z.unknown()).default({})
-}).strict();
+researchRouter.get("/experiments", route(async (_req, res) => { res.json({ experiments: await listExperiments(scopeOf(res).workspaceId) }); }));
 
-const relationSchema = z.object({
-  sourceEntityId: z.string().uuid(),
-  targetEntityId: z.string().uuid(),
-  relationType: z.string().trim().min(2).max(80),
-  evidenceChunkId: z.string().uuid().optional(),
-  confidence: z.number().min(0).max(1).optional()
-}).strict();
+researchRouter.post("/experiments", canWrite, route(async (req, res) => {
+  res.status(201).json({ experiment: await createExperiment(scopeOf(res), parse(experimentSchema, req.body)) });
+}));
 
-researchRouter.get("/documents", requireSession, async (_req, res) => {
-  try {
-    res.json({ documents: await listPdfSources() });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+/** Run before starting work: has something like this been tried here already? */
+researchRouter.post("/experiments/preflight", route(async (req, res) => {
+  const draft = parse(z.object({ title: text(240).default(""), hypothesis: text(5_000).default(""), excludeId: uuid.optional() }).strict(), req.body);
+  const { workspaceId } = scopeOf(res);
+  if (`${draft.title} ${draft.hypothesis}`.trim().length < 6) { res.json({ verdict: "new", attempts: [], reading: [] }); return; }
+  const [prior, reading] = await Promise.all([
+    findPriorAttempts(workspaceId, draft),
+    searchEvidence(workspaceId, `${draft.title} ${draft.hypothesis}`, 3, { kinds: ["uploaded_pdf", "text_source"] })
+  ]);
+  res.json({ ...prior, reading: reading.filter((item) => item.relevance >= 0.3).map(({ documentId, title, page, version, text: body }) => ({ documentId, title, page, version, snippet: body.slice(0, 200) })) });
+}));
 
-researchRouter.get("/experiments", requireSession, async (_req, res) => {
-  try {
-    res.json({ experiments: await listExperiments() });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.get("/experiments/:id", route(async (req, res) => { res.json(await getExperiment(scopeOf(res).workspaceId, uuidParam(req, "id", "That experiment"))); }));
 
-researchRouter.post("/experiments", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = experimentSchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid experiment.");
-  try {
-    const result = await createExperiment(parsed.data);
-    res.status(201).json({ status: "created", experiment: result });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.patch("/experiments/:id", canWrite, route(async (req, res) => {
+  await updateExperiment(scopeOf(res), uuidParam(req, "id", "That experiment"), parse(experimentSchema.partial(), req.body));
+  res.json({ status: "updated" });
+}));
 
-researchRouter.post("/entities", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = entitySchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid research entity.");
-  try {
-    const result = await createResearchEntity(parsed.data);
-    res.status(201).json({ status: "created", entity: result });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.delete("/experiments/:id", canWrite, route(async (req, res) => {
+  await deleteExperiment(scopeOf(res), uuidParam(req, "id", "That experiment"));
+  res.json({ status: "deleted" });
+}));
 
-researchRouter.post("/relationships", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = relationSchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid relationship.");
-  if (parsed.data.sourceEntityId === parsed.data.targetEntityId) {
-    return validationError(res, "A research relationship must connect two different entities.");
-  }
-  try {
-    const result = await createResearchRelation(parsed.data);
-    res.status(201).json({ status: "created", relationship: result });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+// Findings ------------------------------------------------------------------------
 
-researchRouter.get("/graph", requireSession, async (_req, res) => {
-  try {
-    res.json(await getResearchGraph());
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+const findingStatus = z.enum(["supported", "contradicted", "inconclusive", "unknown"]);
+const evidenceLinks = z.array(z.object({ sourceId: uuid, role: z.enum(["supports", "contradicts", "context"]), note: text(1_000).optional() }).strict()).max(30);
+const statement = text(5_000).min(10, "Write the finding as a full sentence.");
 
-const findingSchema = z.object({
-  statement: z.string().trim().min(10).max(5000),
-  status: z.enum(["supported", "contradicted", "inconclusive", "unknown"]),
-  sourceKind: z.enum(["paper", "experiment", "researcher_note", "system_synthesis"]),
-  evidence: z.array(z.object({
-    chunkId: z.string().uuid(),
-    evidenceRole: z.enum(["supports", "contradicts", "context"]),
-    note: z.string().max(1000).optional()
-  }).strict()).min(1).max(30)
-}).strict();
+researchRouter.get("/findings", route(async (_req, res) => { res.json({ findings: await listFindings(scopeOf(res).workspaceId) }); }));
 
-researchRouter.get("/findings", requireSession, async (_req, res) => {
-  try {
-    res.json({ findings: await listFindings() });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.post("/findings", canWrite, route(async (req, res) => {
+  const input = parse(z.object({
+    statement, status: findingStatus, evidence: evidenceLinks.min(1, "Link at least one piece of evidence."),
+    sourceKind: z.enum(["paper", "experiment", "researcher_note", "system_synthesis"]).default("researcher_note")
+  }).strict(), req.body);
+  res.status(201).json({ finding: await createFinding(scopeOf(res), input) });
+}));
 
-researchRouter.post("/findings", requireSession, requireResearcherRole, async (req, res) => {
-  const parsed = findingSchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid finding.");
-  try {
-    const result = await createFinding(parsed.data);
-    res.status(201).json({ status: "created", finding: result });
-  } catch (error) {
-    handleError(res, error);
-  }
-});
+researchRouter.get("/findings/:id", route(async (req, res) => { res.json(await getFinding(scopeOf(res).workspaceId, uuidParam(req, "id", "That finding"))); }));
 
-researchRouter.post("/query/stream", requireSession, inferenceRateLimiter, async (req, res) => {
-  const parsed = querySchema.safeParse(req.body);
-  if (!parsed.success) return validationError(res, parsed.error.issues[0]?.message ?? "Invalid query.");
+researchRouter.post("/findings/:id/review", canWrite, route(async (req, res) => {
+  const input = parse(z.object({ status: findingStatus.optional(), statement: statement.optional(), reason: text(1_000).optional() }).strict(), req.body);
+  await reviewFinding(scopeOf(res), uuidParam(req, "id", "That finding"), input);
+  res.json({ status: "reviewed" });
+}));
 
-  let clientDisconnected = false;
+researchRouter.post("/findings/:id/evidence", canWrite, route(async (req, res) => {
+  const { evidence } = parse(z.object({ evidence: evidenceLinks.min(1) }).strict(), req.body);
+  await addFindingEvidence(scopeOf(res), uuidParam(req, "id", "That finding"), evidence);
+  res.status(201).json({ status: "added" });
+}));
 
-  try {
-    const retrieval = await retrieveResearchEvidence(parsed.data.question, parsed.data.topK);
-    if (retrieval.documents.length === 0) {
-      res.json({
-        status: "insufficient_evidence",
-        answer: "I could not retrieve supporting research evidence for this question.",
-        citations: [],
-        retrievalSources: retrieval.sources,
-        retrievalMs: retrieval.retrievalMs
-      });
-      return;
+researchRouter.delete("/findings/:id/evidence/:sourceId", canWrite, route(async (req, res) => {
+  await removeFindingEvidence(scopeOf(res), uuidParam(req, "id", "That finding"), uuidParam(req, "sourceId", "That piece of evidence"));
+  res.json({ status: "removed" });
+}));
+
+researchRouter.delete("/findings/:id", canWrite, route(async (req, res) => {
+  await deleteFinding(scopeOf(res), uuidParam(req, "id", "That finding"));
+  res.json({ status: "deleted" });
+}));
+
+researchRouter.get("/conflicts", route(async (_req, res) => { res.json({ conflicts: await findConflicts(scopeOf(res).workspaceId) }); }));
+
+researchRouter.post("/conflicts/dismiss", canWrite, route(async (req, res) => {
+  const { left, right } = parse(z.object({ left: uuid, right: uuid }).strict(), req.body);
+  await dismissConflict(scopeOf(res), left, right);
+  res.json({ status: "dismissed" });
+}));
+
+// Map -------------------------------------------------------------------------------
+
+researchRouter.get("/graph", route(async (_req, res) => { res.json(await getMap(scopeOf(res).workspaceId)); }));
+
+researchRouter.post("/entities", canWrite, route(async (req, res) => {
+  const input = parse(z.object({
+    entityType: z.enum(["question", "hypothesis", "method", "dataset", "model", "metric", "researcher", "code_version"]), name: text(240).min(2)
+  }).strict(), req.body);
+  res.status(201).json({ entity: await createEntity(scopeOf(res), input) });
+}));
+
+researchRouter.delete("/entities/:id", canWrite, route(async (req, res) => {
+  await deleteEntity(scopeOf(res), uuidParam(req, "id", "That item"));
+  res.json({ status: "deleted" });
+}));
+
+researchRouter.post("/relationships", canWrite, route(async (req, res) => {
+  const input = parse(z.object({
+    sourceEntityId: uuid, targetEntityId: uuid, relationType: text(80).min(2), evidenceChunkId: uuid.optional(), confidence: z.number().min(0).max(1).optional()
+  }).strict(), req.body);
+  if (input.sourceEntityId === input.targetEntityId) throw new AppError(400, "VALIDATION_ERROR", "Connect two different items.");
+  res.status(201).json({ relationship: await createRelation(scopeOf(res), input) });
+}));
+
+// Activity and export -------------------------------------------------------------------
+
+researchRouter.get("/activity", route(async (req, res) => {
+  const { before } = parse(z.object({ before: z.coerce.number().int().positive().optional() }), req.query);
+  res.json({ activity: await listActivity(scopeOf(res).workspaceId, 50, before) });
+}));
+
+researchRouter.get("/activity/verify", route(async (_req, res) => { res.json(await verifyActivity(scopeOf(res).workspaceId)); }));
+
+researchRouter.get("/export", uploadRateLimiter, route(async (_req, res) => {
+  if (principalOf(res).role === "viewer") throw new AppError(403, "INSUFFICIENT_ROLE", "Your role in this workspace is view-only.");
+  const data = await exportWorkspace(scopeOf(res));
+  res.setHeader("Content-Disposition", `attachment; filename="labtrace-export-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json(data);
+}));
+
+// Asking ----------------------------------------------------------------------------------
+
+researchRouter.get("/answers", route(async (_req, res) => { res.json({ answers: await listAnswers(scopeOf(res).workspaceId) }); }));
+researchRouter.get("/answers/:id", route(async (req, res) => { res.json(await getAnswer(scopeOf(res).workspaceId, uuidParam(req, "id", "That answer"))); }));
+researchRouter.delete("/answers/:id", canWrite, route(async (req, res) => {
+  await deleteAnswer(scopeOf(res), uuidParam(req, "id", "That answer"));
+  res.json({ status: "deleted" });
+}));
+
+/**
+ * Answers a question from the workspace's own evidence. Replies with JSON when
+ * the answer is quoted directly, or a Server-Sent Events stream when AI writes it.
+ */
+researchRouter.post("/ask", inferenceRateLimiter, route(async (req, res) => {
+  const { question, topK } = parse(z.object({ question: text(2_000).min(5, "Ask a full question."), topK: z.number().int().min(1).max(10).default(6) }).strict(), req.body);
+  const scope = scopeOf(res);
+  const { evidence, discarded, retrievalMs } = await retrieve(scope.workspaceId, question, topK);
+  const references = buildCitationReferences(evidence);
+  const shared = { question, evidence: references, discarded, retrievalMs: Math.round(retrievalMs) };
+
+  const quoteSources = async (notice?: string) => {
+    const points = extractPoints(question, references, evidence);
+    if (!points.length) {
+      return { ...shared, status: "no_evidence" as const, answer: "Nothing in this workspace answers that yet.", points: [] };
     }
+    const answer = points.map((point) => `“${point.quote}” [${point.label}]`).join("\n\n");
+    const used = references.filter((reference) => points.some((point) => point.label === reference.label));
+    const saved = await saveAnswer(scope, { question, answer, mode: "extractive", model: null, evidence: used, grounding: null });
+    return { ...shared, status: "answered" as const, mode: "extractive" as const, answer, points, evidence: used, ...saved, ...(notice ? { notice } : {}) };
+  };
 
-    const verifiedDocuments = await verifyRetrievedEvidence(retrieval.documents);
-    if (verifiedDocuments.length === 0) {
-      res.json({
-        status: "insufficient_evidence",
-        answer: "Search returned passages, but none could be verified against registered sources or explicitly labelled synthetic demo records.",
-        citations: [],
-        retrievedEvidence: [],
-        retrievalSources: retrieval.sources,
-        unverifiedResultsDiscarded: retrieval.documents.length,
-        retrievalMs: retrieval.retrievalMs
-      });
-      return;
-    }
+  if (!references.length || !hasMossCredentials()) { res.json(await quoteSources()); return; }
 
-    const references = buildCitationReferences(verifiedDocuments);
-    if (!hasMossCredentials()) {
-      res.json({
-        status: "retrieval_only",
-        answer: "Relevant research records were retrieved and their provenance was verified. Configure Moss project credentials on the server to generate an AI synthesis.",
-        citations: [],
-        citationValidation: {
-          unknownLabels: [],
-          warning: "This is a retrieval-only result. No AI-generated answer was produced."
-        },
-        retrievedEvidence: references,
-        retrievalSources: retrieval.sources,
-        unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
-        retrievalMs: retrieval.retrievalMs,
-        model: null
-      });
-      return;
-    }
+  const startedAt = performance.now();
+  let stream: Awaited<ReturnType<typeof streamAnswer>>;
+  try {
+    stream = await streamAnswer(question, evidence);
+  } catch (error) {
+    console.error(JSON.stringify({ level: "error", event: "moss.answer_failed", requestId: res.locals.requestId, message: error instanceof Error ? error.message.slice(0, 200) : "unknown" }));
+    res.json(await quoteSources("AI writing is unavailable right now, so here is what your sources say word for word."));
+    return;
+  }
 
-    const generationStarted = performance.now();
-    const generation = await streamResearchAnswer(parsed.data.question, verifiedDocuments);
-
-    res.status(200);
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.setHeader("X-Accel-Buffering", "no");
-    res.flushHeaders();
-
-    const sendEvent = (event: string, payload: unknown): void => {
-      if (!res.writableEnded && !res.destroyed) {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-      }
-    };
-
-    sendEvent("meta", {
-      model: generation.model,
-      retrievalMs: retrieval.retrievalMs,
-      retrievalSources: retrieval.sources,
-      retrievedEvidence: references,
-      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length
-    });
-
-    let streamedText = "";
-    let firstTokenMs: number | null = null;
-
-    res.on("close", () => {
-      if (!res.writableEnded) {
-        clientDisconnected = true;
-        generation.stream.controller.abort();
-      }
-    });
-
-    for await (const event of generation.stream) {
+  res.status(200).set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+  res.flushHeaders();
+  const send = (event: string, payload: unknown) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`); };
+  res.on("close", () => { if (!res.writableEnded) stream.controller.abort(); });
+  try {
+    send("meta", { ...shared, model: env.MOSS_MODEL });
+    let answer = "";
+    for await (const event of stream) {
       if (event.type === "response.output_text.delta" && "delta" in event && typeof event.delta === "string") {
-        if (firstTokenMs === null) firstTokenMs = performance.now() - generationStarted;
-        streamedText += event.delta;
-        sendEvent("delta", { text: event.delta });
+        answer += event.delta;
+        send("delta", { text: event.delta });
       }
-      if (clientDisconnected) return;
     }
-
-    if (clientDisconnected || res.destroyed) return;
-
-    const finalResponse = await generation.stream.finalResponse();
-    const finalText = finalResponse.output_text ?? streamedText;
-    const citations = extractKnownCitations(finalText, references);
-    const unknownLabels = unknownCitationLabels(finalText, references);
-    const generationMs = performance.now() - generationStarted;
-
-    sendEvent("complete", {
-      status: finalResponse.status === "incomplete" ? "incomplete" : "completed",
-      answer: finalText,
-      citations,
-      citationValidation: {
-        unknownLabels,
-        warning: citations.length === 0
-          ? "The model did not return a recognized source label; inspect the retrieved evidence before relying on the answer."
-          : null
-      },
-      retrievedEvidence: references,
-      retrievalSources: retrieval.sources,
-      unverifiedResultsDiscarded: retrieval.documents.length - verifiedDocuments.length,
-      retrievalMs: retrieval.retrievalMs,
-      generationMs,
-      firstTokenMs,
-      model: generation.model,
-      requestId: generation.requestId ?? null,
-      usage: finalResponse.usage ?? null,
-      responseStatus: finalResponse.status
+    if (res.destroyed) return;
+    if (!answer.trim()) throw new Error("empty answer");
+    const grounding = checkGrounding(answer, references, evidence);
+    const saved = await saveAnswer(scope, { question, answer, mode: "ai", model: env.MOSS_MODEL, evidence: references, grounding });
+    send("complete", {
+      ...shared, ...saved, status: "answered", mode: "ai", model: env.MOSS_MODEL, answer, grounding, generationMs: Math.round(performance.now() - startedAt),
+      cited: extractKnownCitations(answer, references).map((item) => item.label), unknownLabels: unknownCitationLabels(answer, references)
     });
-    res.end();
-  } catch (error) {
-    if (clientDisconnected || res.destroyed) return;
-    if (!res.headersSent) {
-      handleError(res, error);
-      return;
-    }
-    res.write(`event: error\ndata: ${JSON.stringify({ message: "Moss streaming failed. Check provider status and server logs." })}\n\n`);
+  } catch {
+    // Headers are gone, so failures have to travel inside the stream.
+    if (!res.destroyed) send("error", { message: "The answer stopped before it could be checked. Please ask again." });
+  } finally {
     res.end();
   }
-});
+}));
+

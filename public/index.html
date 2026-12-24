@@ -2,212 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10131b">
-  <meta name="description" content="LABTRACE — evidence-aware research intelligence for AI/ML teams.">
-  <title>LABTRACE — Research Intelligence</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LABTRACE</title>
+  <meta name="description" content="A private memory for your research: papers, experiments and findings, each traced to its evidence.">
+  <meta name="theme-color" content="#f0f2f7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="LABTRACE">
+  <link rel="manifest" href="/console/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/console/icon.svg">
+  <link rel="apple-touch-icon" href="/console/icon-180.png">
   <link rel="stylesheet" href="/console/styles.css">
+  <script src="/console/js/theme.js"></script>
+  <script type="module" src="/console/app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <a class="brand" href="/console" aria-label="LABTRACE home">
-        <span class="brand-mark">L</span>
-        <span><strong>LABTRACE</strong><small>RESEARCH INTELLIGENCE</small></span>
-      </a>
-      <div class="workspace-label">WORKSPACE</div>
-      <button class="nav-item active" data-view="research"><span class="nav-icon">⌕</span> Research desk</button>
-      <button class="nav-item" data-view="sources"><span class="nav-icon">▤</span> Source library</button>
-      <button class="nav-item" data-view="experiments"><span class="nav-icon">⌁</span> Experiment memory</button>
-      <button class="nav-item" data-view="graph"><span class="nav-icon">⟷</span> Research graph</button>
-      <button class="nav-item" data-view="findings"><span class="nav-icon">✓</span> Evidence findings</button>
-      <div class="sidebar-bottom">
-        <div class="privacy-note"><span class="privacy-dot"></span><div><strong>Evidence-first mode</strong><small>Source-linked answers only</small></div></div>
-        <div class="version">STANDALONE PREVIEW · V0.2</div>
-      </div>
-    </aside>
-
-    <main class="main">
-      <header class="topbar">
-        <div class="mobile-brand"><span class="brand-mark">L</span><strong>LABTRACE</strong></div>
-        <div class="crumb">RESEARCH WORKSPACE <span>/</span> <b id="topContext">Research desk</b></div>
-        <div class="top-actions">
-          <span class="status-pill" id="apiStatus"><i></i> Checking API</span>
-          <button class="icon-button" id="settingsButton" aria-label="Open account access">⚙</button>
-        </div>
-      </header>
-
-      <section class="content" id="researchView">
-        <div class="hero">
-          <div class="eyebrow"><span class="eyebrow-line"></span> AI / ML RESEARCH MEMORY</div>
-          <h1>Keep the evidence.<br><em>Continue the research.</em></h1>
-          <p class="hero-copy">Search across research records, recover previous findings, and inspect the sources behind every answer.</p>
-          <div class="hero-meta"><span>01 / RESEARCH DESK</span><span>WORKSPACE SESSION · SOURCE TRACEABILITY</span></div>
-        </div>
-
-        <div class="status-grid">
-          <article class="mini-stat"><span>INFERENCE PROVIDER</span><strong id="providerValue">Moss</strong><small id="providerDetail">Connection not checked</small></article>
-          <article class="mini-stat"><span>RETRIEVAL INDEX</span><strong id="indexValue">—</strong><small>Configured server index</small></article>
-          <article class="mini-stat"><span>ACCESS CONTROL</span><strong id="accessValue">Sign-in required</strong><small>HttpOnly session · 7-day expiry</small></article>
-          <article class="mini-stat"><span>DATABASE</span><strong id="databaseValue">Checking</strong><small id="databaseDetail">Connection not checked</small></article>
-        </div>
-
-        <div class="section-heading">
-          <div><span class="section-kicker">01 — SOURCE MATERIAL</span><h2>Build your evidence base</h2></div>
-          <span class="subtle-tag">PDF · MAX 15 MB · 200 PAGES</span>
-        </div>
-        <section class="upload-panel">
-          <div class="drop-zone" id="dropZone">
-            <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
-            <div class="upload-glyph">↥</div>
-            <strong>Drop a research paper here</strong>
-            <span>or <button class="text-button" id="browseButton" type="button">browse files</button></span>
-            <small id="fileName">Selectable-text PDF · up to 15 MB</small>
-          </div>
-          <div class="upload-controls">
-            <label class="field-label" for="uploadMode">INDEX ACTION</label>
-            <select id="uploadMode">
-              <option value="create">Initialize or add a new paper</option>
-              <option value="add">Add to the existing index</option>
-            </select>
-            <label class="field-label" for="existingDocumentId">OPTIONAL — ADD A NEW VERSION TO AN EXISTING PAPER</label>
-            <input id="existingDocumentId" class="document-version-input" inputmode="text" autocomplete="off" spellcheck="false" placeholder="Choose “Use as next version” from Source Library">
-            <small class="micro-copy">The first upload initializes the index; later papers are appended. Version uploads keep earlier revisions searchable.</small>
-            <button class="primary-button" id="uploadButton" disabled>Process research PDF <span>↗</span></button>
-            <p class="micro-copy">Original PDF is stored by the API. Extracted page chunks are sent to the configured Moss index.</p>
-          </div>
-        </section>
-        <div id="uploadResult" class="result-panel hidden" aria-live="polite"></div>
-
-        <div class="section-heading query-heading">
-          <div><span class="section-kicker">02 — EVIDENCE RETRIEVAL</span><h2>Ask your research memory</h2></div>
-          <span class="subtle-tag">HYBRID RETRIEVAL + MOSS INFERENCE</span>
-        </div>
-        <section class="query-panel">
-          <label for="questionInput" class="field-label">RESEARCH QUESTION</label>
-          <textarea id="questionInput" rows="3" maxlength="2000" placeholder="What did our previous experiments report about retrieval quality?"></textarea>
-          <div class="query-bottom"><span class="micro-copy">Answers must cite retrieved sources. Missing evidence should remain unknown.</span><button class="primary-button" id="askButton">Search evidence <span>↗</span></button></div>
-        </section>
-        <section id="answerPanel" class="answer-panel hidden" aria-live="polite">
-          <div class="answer-head"><span class="section-kicker">RESEARCH RESPONSE</span><span class="subtle-tag" id="latencyLabel">—</span></div>
-          <div class="answer-text" id="answerText"></div>
-          <div class="finding-save-row">
-            <label class="field-label" for="answerFindingStatus">SAVE ANSWER AS A FINDING (PAPER EVIDENCE)</label>
-            <div class="form-row">
-              <select id="answerFindingStatus"><option value="unknown">Unknown</option><option value="inconclusive">Inconclusive</option><option value="supported">Supported (researcher-reviewed)</option><option value="contradicted">Contradicted (researcher-reviewed)</option></select>
-              <button class="secondary-button" id="saveAnswerFinding" disabled>Save with retrieved evidence</button>
-            </div>
-            <small class="micro-copy">Saving links matching uploaded-paper chunks as context. Experiment/finding-only answers remain unsaved because their records use different evidence relations.</small>
-          </div>
-          <div id="citationWarning" class="warning hidden"></div>
-          <div class="evidence-list"><div class="evidence-title">RETRIEVED EVIDENCE <span id="evidenceCount"></span></div><div id="evidenceItems"></div></div>
-        </section>
-        <footer class="footer-note">LABTRACE DOES NOT CERTIFY SCIENTIFIC TRUTH. VERIFY IMPORTANT FINDINGS AGAINST THE ORIGINAL SOURCE.</footer>
-      </section>
-
-      <section class="content hidden" id="sourcesView">
-        <div class="section-heading"><div><span class="section-kicker">SOURCE LIBRARY</span><h2>Research sources</h2></div></div>
-        <div class="library-toolbar"><p class="micro-copy">Original source versions, checksums and indexed chunk counts from the default research workspace.</p><button class="secondary-button" id="refreshSources">Refresh sources</button></div>
-        <div id="sourcesList" class="record-list"><div class="empty-library"><div class="empty-icon">▤</div><h3>Loading source catalogue</h3><p>Connect the API token to view uploaded research papers.</p></div></div>
-      </section>
-
-      <section class="content hidden" id="experimentsView">
-        <div class="section-heading"><div><span class="section-kicker">RESEARCH MEMORY</span><h2>Record an experiment</h2></div><span class="subtle-tag">FAILED + INCONCLUSIVE ARE FIRST-CLASS OUTCOMES</span></div>
-        <section class="query-panel experiment-form">
-          <label class="field-label" for="experimentTitle">EXPERIMENT TITLE</label>
-          <input id="experimentTitle" maxlength="240" placeholder="e.g. Retrieval evaluation — embedding version comparison">
-          <label class="field-label" for="experimentHypothesis">HYPOTHESIS</label>
-          <textarea id="experimentHypothesis" rows="2" maxlength="5000" placeholder="What did the team expect to observe?"></textarea>
-          <label class="field-label" for="experimentMethod">METHOD SUMMARY</label>
-          <textarea id="experimentMethod" rows="2" maxlength="10000" placeholder="Dataset, model, configuration and procedure..."></textarea>
-          <div class="form-row">
-            <div><label class="field-label" for="experimentOutcome">OUTCOME</label><select id="experimentOutcome"><option value="not_run">Not run</option><option value="succeeded">Succeeded</option><option value="failed">Failed</option><option value="inconclusive">Inconclusive</option></select></div>
-            <label class="check-field"><input id="experimentSynthetic" type="checkbox"> Synthetic demo record</label>
-          </div>
-          <button class="primary-button" id="saveExperiment">Save experiment <span>↗</span></button>
-        </section>
-        <div class="section-heading query-heading"><div><span class="section-kicker">EXPERIMENT HISTORY</span><h2>Previous runs</h2></div><button class="secondary-button" id="refreshExperiments">Refresh</button></div>
-        <div id="experimentsList" class="record-list"><div class="empty-library"><h3>No experiment records loaded</h3><p>Connect to the API to view research outcomes.</p></div></div>
-      </section>
-
-      <section class="content hidden" id="graphView">
-        <div class="section-heading"><div><span class="section-kicker">CONNECTED RESEARCH CONTEXT</span><h2>Research knowledge graph</h2></div><button class="secondary-button" id="refreshGraph">Refresh graph</button></div>
-        <section class="query-panel graph-form">
-          <label class="field-label" for="entityType">ENTITY TYPE</label>
-          <select id="entityType"><option value="question">Research question</option><option value="hypothesis">Hypothesis</option><option value="method">Method</option><option value="dataset">Dataset</option><option value="model">Model</option><option value="metric">Metric</option><option value="researcher">Researcher</option><option value="code_version">Code version</option></select>
-          <label class="field-label" for="entityName">ENTITY NAME</label>
-          <input id="entityName" maxlength="240" placeholder="e.g. Hybrid retrieval for AI papers">
-          <button class="primary-button" id="saveEntity">Add research entity <span>↗</span></button>
-        </section>
-        <section class="query-panel relation-form">
-          <div class="section-kicker">LINK TWO RESEARCH ENTITIES</div>
-          <label class="field-label" for="relationSource">SOURCE ENTITY</label><select id="relationSource"></select>
-          <label class="field-label" for="relationTarget">TARGET ENTITY</label><select id="relationTarget"></select>
-          <label class="field-label" for="relationType">RELATION TYPE</label><input id="relationType" maxlength="80" placeholder="e.g. TESTS, SUPPORTS, USES_DATASET">
-          <label class="field-label" for="relationEvidence">EVIDENCE CHUNK UUID (OPTIONAL)</label><input id="relationEvidence" placeholder="UUID from a retrieved evidence item">
-          <button class="primary-button" id="saveRelationship">Create relationship <span>↗</span></button>
-        </section>
-        <div id="graphSummary" class="record-list"><div class="empty-library"><h3>Graph not loaded</h3><p>Research entities and their evidence-linked relationships will appear here.</p></div></div>
-      </section>
-
-      <section class="content hidden" id="findingsView">
-        <div class="section-heading"><div><span class="section-kicker">EVIDENCE ACCOUNTABILITY</span><h2>Saved research findings</h2></div><button class="secondary-button" id="refreshFindings">Refresh findings</button></div>
-        <p class="micro-copy">Each finding is connected to one or more exact source chunks. Status is a researcher assessment, not an automatic scientific certification.</p>
-        <div id="findingsList" class="record-list"><div class="empty-library"><h3>Findings not loaded</h3><p>Connect the API to view evidence-linked findings.</p></div></div>
-      </section>
-    </main>
-  </div>
-
-  <dialog id="settingsDialog" class="settings-dialog">
-    <form method="dialog" class="dialog-head"><div><span class="section-kicker">ACCOUNT ACCESS</span><h2 id="authTitle">Sign in to LABTRACE</h2></div><button class="icon-button" aria-label="Close account dialog">×</button></form>
-    <div class="dialog-body">
-      <p id="authIntro">Sign in to access your private research workspace. Sessions are stored in secure, server-managed cookies.</p>
-      <div id="bootstrapFields" class="auth-field-group hidden">
-        <label class="field-label" for="bootstrapTokenInput">ONE-TIME FIRST-OWNER TOKEN</label>
-        <input id="bootstrapTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="LABTRACE_ADMIN_TOKEN">
-      </div>
-      <div id="displayNameFields" class="auth-field-group hidden">
-        <label class="field-label" for="displayNameInput">DISPLAY NAME</label>
-        <input id="displayNameInput" type="text" maxlength="100" autocomplete="name" placeholder="Your name">
-      </div>
-      <p id="inviteRoleNotice" class="invite-role-note hidden"></p>
-      <section id="memberAdminPanel" class="member-admin-panel hidden">
-        <div class="section-kicker">WORKSPACE COLLABORATORS</div>
-        <label class="field-label" for="inviteEmailInput">INVITE EMAIL</label>
-        <input id="inviteEmailInput" type="email" maxlength="254" placeholder="collaborator@example.com">
-        <label class="field-label" for="inviteRoleSelect">WORKSPACE ROLE</label>
-        <select id="inviteRoleSelect">
-          <option value="researcher">Researcher — can add and edit records</option>
-          <option value="viewer">Viewer — read-only access</option>
-          <option value="admin">Admin — manage collaborators</option>
-        </select>
-        <button class="secondary-button" id="createInviteButton" type="button">Create private invite link</button>
-        <div id="inviteLinkPanel" class="invite-link-panel hidden">
-          <small>Share this single-use link privately. It expires in 72 hours; this prototype does not verify the recipient's email address.</small>
-          <input id="inviteLinkInput" readonly>
-          <button class="text-button" id="copyInviteLink" type="button">Copy invitation link</button>
-        </div>
-        <div class="member-list-block">
-          <strong>Members</strong>
-          <div id="workspaceMembersList" class="workspace-members-list"></div>
-        </div>
-        <div class="member-list-block">
-          <strong>Pending invitations</strong>
-          <div id="workspaceInvitationsList" class="workspace-members-list"></div>
-        </div>
-      </section>
-      <label class="field-label" id="emailLabel" for="emailInput">EMAIL</label>
-      <input id="emailInput" type="email" maxlength="254" autocomplete="username" placeholder="you@example.com">
-      <label class="field-label" id="passwordLabel" for="passwordInput">PASSWORD</label>
-      <input id="passwordInput" type="password" maxlength="128" autocomplete="current-password" placeholder="At least 12 characters">
-      <div class="dialog-actions">
-        <button class="secondary-button hidden" id="logoutButton" type="button">Sign out</button>
-        <button class="primary-button" id="authSubmit" type="button">Sign in</button>
-      </div>
-      <small id="authFeedback" class="micro-copy"></small>
-    </div>
-  </dialog>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/console/app.js" defer></script>
+  <div id="app"><div class="spinner" role="status" aria-label="Loading"></div></div>
+  <noscript>LABTRACE needs JavaScript to run.</noscript>
 </body>
 </html>

@@ -15,8 +15,6 @@ services:
         value: production
       - key: TRUST_PROXY_HOPS
         value: "1"
-      - key: UPLOAD_DIR
-        value: /app/storage/uploads
       - key: DATABASE_URL
         fromDatabase:
           name: labtrace-db
@@ -29,8 +27,12 @@ services:
         value: "5000"
       - key: DATABASE_POOL_STATEMENT_TIMEOUT_MS
         value: "15000"
-      - key: LABTRACE_ADMIN_TOKEN
-        sync: false
+      # Anyone can create an account. Set to "false" for invitation-only.
+      - key: LABTRACE_OPEN_SIGNUP
+        value: "true"
+      - key: LABTRACE_WORKSPACE_STORAGE_MB
+        value: "60"
+      # Optional: turns on AI-written answers and semantic search.
       - key: MOSS_PROJECT_ID
         sync: false
       - key: MOSS_PROJECT_KEY
